@@ -21,7 +21,7 @@ const params = LOCAL_TESTING ? new URLSearchParams(location.search) : new URLSea
 
 // ------------------------------------------------------------------ levels
 const TOTAL_LEVELS = 5;
-const levelGoals = { 1: 10, 2: 0, 3: 20, 4: 25, 5: 35 };
+const levelGoals = { 1: 10, 2: 0, 3: 10, 4: 10, 5: 10 }; // every mail level needs 10; later levels are harder instead
 // Level 1: collect mail. Level 2: night-time lizard attack - just survive.
 // Level 3: ramp trucks launch bikes; ends with rescuing Barky Bella.
 // Level 4: play as Bella in a level like 3. Level 5: back to the corgi.
@@ -1830,7 +1830,9 @@ function frame(t, render) {
         else if (action) world.update(0, dt, dtSec);
 
         if (gameState === 'PLAY' && playMode === 'NORMAL') {
-            const dm = Math.min(score, 25) / 25;
+            // ramps up over the 10 pieces of mail (same as before for level 1),
+            // and each later level starts further along the ramp
+            const dm = Math.min(1, Math.min(score, 10) / 10 * 0.4 + (currentLevel - 1) * 0.15);
             currentObsSpeed = BASE_OBSTACLE_SPEED + dm * 5.0 + currentLevel * 0.5;
             currentObsFreq = BASE_OBSTACLE_FREQUENCY - dm * 600 - currentLevel * 50;
         } else currentObsSpeed = BASE_OBSTACLE_SPEED;
