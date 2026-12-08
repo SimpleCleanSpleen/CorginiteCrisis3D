@@ -237,8 +237,8 @@ class Corg {
     flap() {
         if (this.isDashing || gameState === 'WALK_IN' || gameState === 'CUTSCENE') return;
         if (this.hero === 'bella') {
-            if (this.isGrounded() || this.ridingDrone || this.onTruck) { this.airJumps = 1; this.velocity = -11.5; }
-            else if (this.airJumps > 0) { this.airJumps--; this.velocity = -10.5; this.flipT = 0.5; }
+            if (this.isGrounded() || this.ridingDrone || this.onTruck) { this.airJumps = 1; this.velocity = -14.8; }
+            else if (this.airJumps > 0) { this.airJumps--; this.velocity = -13.8; this.flipT = 0.5; }
             else return;
             this.ridingDrone = null;
             sfx.jump();
@@ -968,7 +968,13 @@ class RampBike extends Obstacle {
 }
 
 // ------------------------------------------------------------------ BELLA'S SPEECH BUBBLES
-const BELLA_WORDS = ['Slay', 'Yaaas', 'Bork', 'SLAY!', 'Yaaas!', 'BORK!', 'Slaaay', 'Bork bork'];
+const BELLA_WORDS = [
+    'Slay', 'Yaaas', 'Bork', 'SLAY!', 'Yaaas!', 'BORK!', 'Slaaay', 'Bork bork',
+    'Periodt', 'Iconic', 'Queen', 'Ate', 'No crumbs', 'Fierce', 'Mother', 'Snatched',
+    'Bye!', 'Rude!', 'Ew.', 'Yikes', 'Not today', 'Main character', 'Bestie',
+    'Woof!', 'Arf!', 'Boop!', 'Zoomies!', 'Good girl', 'Treat pls', 'Sniff sniff',
+    'Bad lizard', 'Return to sender', 'Sit. Stay.', 'Who let me out?', 'Pawsitively',
+];
 let bubbles = [];
 function spawnBubble(hero) {
     const word = BELLA_WORDS[Math.floor(Math.random() * BELLA_WORDS.length)];
@@ -1631,7 +1637,7 @@ function spawnWave(t) {
     avail.forEach(lane => obstacles.push(new Obstacle('drone', lane)));
     if (Math.random() < 0.35) {
         let targetLane = lastOpenLanes[Math.floor(Math.random() * lastOpenLanes.length)];
-        if (corg && corg.hero === 'bella') targetLane = Math.random() < 0.7 ? 2 : 1; // within double-jump reach
+        if (corg && corg.hero === 'bella') targetLane = Math.random() < 0.5 ? 2 : 1; // within double-jump reach
         if (cfg.noMail) { if (Math.random() < 0.3) bones.push(new Pickup('bone', targetLane)); }
         else if (Math.random() < 0.15) bones.push(new Pickup('bone', targetLane));
         else icons.push(new Pickup('mail', targetLane));
