@@ -1,3 +1,5 @@
+> **This repo is archived.** Corginite Crisis 3D now lives in [SimpleCleanSpleen/CorginiteCrisis](https://github.com/SimpleCleanSpleen/CorginiteCrisis) and is played at **https://corginitecrisis.quest**.
+
 # Corginite Crisis 3D
 
 A 2.5D remake of [Corginite Crisis](https://github.com/SimpleCleanSpleen/CorginiteCrisis), built with Three.js. It keeps the same rules, controls, levels, tutorials and Firebase login as the 2D game, but everything is drawn in 3D.
