@@ -237,7 +237,7 @@ class Corg {
     flap() {
         if (this.isDashing || gameState === 'WALK_IN' || gameState === 'CUTSCENE') return;
         if (this.hero === 'bella') {
-            if (this.isGrounded() || this.ridingDrone) { this.airJumps = 1; this.velocity = -11.5; }
+            if (this.isGrounded() || this.ridingDrone || this.onTruck) { this.airJumps = 1; this.velocity = -11.5; }
             else if (this.airJumps > 0) { this.airJumps--; this.velocity = -10.5; this.flipT = 0.5; }
             else return;
             this.ridingDrone = null;
@@ -250,6 +250,10 @@ class Corg {
     }
     update(frameTime) {
         if (invulnTimer > 0) invulnTimer -= frameTime;
+        // standing on a mail truck: it carries you along
+        const carrier = this.onTruck;
+        if (carrier && !carrier.markedForDeletion && !this.ridingDrone && !this.isDashing && gameState === 'PLAY') this.x -= currentObsSpeed * carrier.speedMult * dt;
+        const prevBottom = this.y + this.h;
         if (this.shootCooldown > 0) this.shootCooldown -= frameTime;
         if (this.hero === 'bella') {
             if (keys.shift && this.shootCooldown <= 0 && gameState === 'PLAY') {
@@ -319,7 +323,19 @@ class Corg {
         this.afterImages = this.afterImages.filter(ai => { if (ai.life > 0) return true; if (ai.ghost) ai.ghost.visible = false; return false; });
         const bottomLimit = SCREEN_HEIGHT - this.h - 30;
         this.y = Math.max(0, Math.min(bottomLimit, this.y));
-        const isGrounded = this.y >= bottomLimit - 1;
+        // truck roofs and ramps are solid ground, like the tops of drones
+        this.onTruck = null;
+        if (!this.ridingDrone && !this.isDashing && this.velocity >= 0 && (gameState === 'PLAY' || gameState === 'COUNTDOWN')) {
+            for (const o of obstacles) {
+                if (o.type !== 'truck' || o.markedForDeletion) continue;
+                const sy = truckSurface(o, this.x + this.w / 2);
+                if (sy != null && this.y + this.h >= sy - 2 && prevBottom <= sy + 24) {
+                    this.y = sy - this.h; this.velocity = 0; this.onTruck = o;
+                    break;
+                }
+            }
+        }
+        const isGrounded = this.y >= bottomLimit - 1 || !!this.onTruck;
         if (gameState === 'PLAY' && !this.isDashing && !this.ridingDrone) {
             const moveSpeed = 7.2 * dt;
             const driftSpeed = BACKGROUND_SCROLL_SPEED * 0.2 * dt;
@@ -842,6 +858,17 @@ class Lizard {
 }
 
 // ------------------------------------------------------------------ RAMP TRUCKS (levels 3 & 4)
+// Height of the walkable top of a truck (cab roof, cargo roof, ramp) at screen x, or null.
+function truckSurface(t, cx) {
+    const rel = cx - (t.x + t.w / 2);
+    const bottom = t.y + t.h;
+    const k = 1.05, off = 20;
+    const m = (rel - off) / k;                 // into truck-model units
+    if (m >= -160 && m < -76) return bottom - 136 * k;       // cab roof
+    if (m >= -76 && m <= 162) return bottom - 176 * k;       // cargo roof
+    if (m > 162 && m <= 162 + TRUCK.rampLen) return bottom - TRUCK.roofY * k * (1 - (m - 162) / TRUCK.rampLen); // ramp
+    return null;
+}
 class Truck {
     constructor() {
         this.type = 'truck';
@@ -1551,6 +1578,13 @@ function runBot() {
     if (gameState === 'CUTSCENE' && !action && frameCount % 30 === 0) { advanceCodec(); return; }
     if (gameState !== 'PLAY' || !corg) return;
     if (params.has('god')) currentHealth = MAX_HEALTH;
+    if (params.has('ontruck')) { // test hook: drop onto the nearest truck and ride it
+        const t = obstacles.find(o => o.type === 'truck' && o.x < SCREEN_WIDTH - 300);
+        if (t && !corg.onTruck && !corg.dropped) { corg.x = t.x + t.w / 2 + (parseFloat(params.get('ontruck')) || 0); corg.y = 100; corg.velocity = 0; corg.dropped = true; }
+        if (!t && frameCount % 60 === 0 && !obstacles.some(o => o.type === 'truck')) { const nt = new Truck(); nt.bikesLeft = 0; obstacles.push(nt); }
+        keys.left = keys.right = false;
+        return;
+    }
     if (params.has('shoot') && frameCount % 25 === 0) { keys.shift = true; setTimeout(() => { keys.shift = false; }, 0); }
     if (params.has('win') && playMode === 'NORMAL' && String(currentLevel) === params.get('win')) {
         if (levelCfg().survive) surviveLeft = 0; else score = levelGoals[currentLevel];
@@ -1903,7 +1937,11 @@ function frame(t, render) {
                                     invulnTimer = 500; corg.velocity = FLAP_STRENGTH * 0.7;
                                 } else { corg.ridingDrone = o; corg.velocity = 0; }
                             } else if (corg.ridingDrone !== o && invulnTimer <= 0 && !corg.isDashing) hurtCorg(-5);
-                        } else if ((o.type === 'mailman' || o.type === 'bike' || o.type === 'truck') && invulnTimer <= 0 && !corg.isDashing) hurtCorg(-8);
+                        } else if (o.type === 'truck') {
+                            const sy = truckSurface(o, corg.x + corg.w / 2);
+                            const onTop = corg.onTruck === o || (sy != null && corg.y + corg.h <= sy + 26);
+                            if (!onTop && invulnTimer <= 0 && !corg.isDashing) hurtCorg(-8);
+                        } else if ((o.type === 'mailman' || o.type === 'bike') && invulnTimer <= 0 && !corg.isDashing) hurtCorg(-8);
                     }
                     if (playMode === 'TUTORIAL' && o.isFalling && !o.counted) {
                         if ((currentTutType === 'sploot' && o.fallReason === 'sploot') || (currentTutType === 'control' && o.fallReason === 'guided')) {
@@ -1955,7 +1993,7 @@ function frame(t, render) {
 
         if (gameState !== 'VIEWER') { updateParticles(); updateBlasts(dtSec); updateBubbles(dtSec); }
         updateCamera(dtSec);
-        if (dbgEl) dbgEl.textContent = `${gameState} L${currentLevel} obs:${obstacles.length} mail:${icons.length} score:${score} hp:${currentHealth} frames:${++frameCount}`;
+        if (dbgEl) dbgEl.textContent = `${gameState} L${currentLevel} obs:${obstacles.length} mail:${icons.length} score:${score} hp:${currentHealth} frames:${++frameCount} onTruck:${corg && corg.onTruck ? 'yes' : 'no'}`;
         if (bot) runBot();
         if (render) { renderer.render(scene, camera); requestAnimationFrame(loop); }
     } catch (error) {
