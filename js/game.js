@@ -687,7 +687,19 @@ class Lizard {
     get movingRight() { return this.face > 0; }
     stackHeight() { let n = 1, b = this.below; while (b && n < 12) { n++; b = b.below; } return n; }
     top() { let t = this, n = 0; while (t.above && n++ < 12) t = t.above; return t; }
+    bottom() { let b = this, n = 0; while (b.below && n++ < 12) b = b.below; return b; }
+    stackOffFor(tg) { return Math.max(-this.w * 0.12, Math.min(this.w * 0.12, (this.x - tg.x) * 0.3)); }
     carries(o) { let a = this.above, n = 0; while (a && n++ < 12) { if (a === o) return true; a = a.above; } return false; }
+    startClimb(target) {
+        // reserve the spot on top so nobody else takes it mid-climb
+        target.above = this;
+        this.climbTarget = target;
+        this.state = 'climb';
+        this.climbT = 0;
+        this.climbFrom = { x: this.x, y: this.y };
+        this.climbDur = 420 + 380 * Math.max(1, (this.y - (target.y - this.h * 0.78)) / (this.h * 0.78));
+        if (Math.random() < 0.35) sfx.hiss();
+    }
     detach() {
         if (this.below) { this.below.above = null; this.below = null; }
         this.state = 'air'; this.vx = 0; this.vy = 0;
@@ -695,6 +707,7 @@ class Lizard {
     kill() {
         if (this.markedForDeletion) return;
         this.markedForDeletion = true;
+        if (this.climbTarget && this.climbTarget.above === this) this.climbTarget.above = null;
         if (this.above) { this.above.below = null; this.above.state = 'air'; this.above.vy = 0; this.above = null; }
         if (this.below) { this.below.above = null; this.below = null; }
         spawnParticles(this.x + this.w / 2, this.y + this.h / 2, ['#6E9F5A', '#4F8F84', '#8E9B4E', '#F7E3A9'], 40);
@@ -718,7 +731,7 @@ class Lizard {
         if (want !== this.face) { this.turnT += frameTime; if (this.turnT > 420) { this.face = want; this.turnT = 0; } }
         else this.turnT = 0;
         if (this.jumpCD > 0) this.jumpCD -= frameTime;
-        const near = Math.abs(dx) < 300;
+        const near = Math.abs(dx) < 380;
         if (this.state === 'stack') {
             const b = this.below;
             if (!b || b.markedForDeletion) { this.detach(); }
@@ -731,6 +744,25 @@ class Lizard {
                     this.leapTo(corg.x, corg.y - this.h * 0.4);
                 }
             }
+        } else if (this.state === 'climb') {
+            const tg = this.climbTarget;
+            if (!tg || tg.markedForDeletion || tg.state === 'air') {
+                if (tg && tg.above === this) tg.above = null;
+                this.climbTarget = null; this.state = 'air'; this.vx = 0; this.vy = 0;
+            } else {
+                this.climbT = Math.min(1, this.climbT + frameTime / this.climbDur);
+                const k = this.climbT;
+                const ease = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+                const endX = tg.x + this.stackOffFor(tg), endY = tg.y - this.h * 0.78;
+                // hand-over-hand: pull up in little jerks
+                const jerk = Math.max(0, Math.sin(k * Math.PI * 6)) * 4;
+                this.x = this.climbFrom.x + (endX - this.climbFrom.x) * Math.min(1, ease * 1.4);
+                this.y = this.climbFrom.y + (endY - this.climbFrom.y) * ease - jerk;
+                if (k >= 1) {
+                    this.state = 'stack'; this.below = tg; this.climbTarget = null;
+                    this.stackOff = this.stackOffFor(tg);
+                }
+            }
         } else if (this.state === 'ground') {
             if (this.freezeT > 0) this.freezeT -= frameTime;
             else {
@@ -740,13 +772,29 @@ class Lizard {
                 const sp = (this.dartT > 0 ? 4.6 : 1.7) * dt;
                 if (this.turnT === 0 && Math.abs(dx) > 30) this.x += this.face * sp;
             }
-            if (near && this.jumpCD <= 0 && !this.above && Math.random() < 0.02 * dt) {
+            // bumped into another lizard? climb straight up its back
+            if (!this.above && this.entered) {
+                for (const o of obsArray) {
+                    if (!o.isLizard || o === this || o.markedForDeletion || o.state === 'air' || o.state === 'climb') continue;
+                    const base = o.state === 'stack' ? o.bottom() : o;
+                    if (base.state !== 'ground') continue;
+                    const ddx = (base.x + base.w / 2) - (this.x + this.w / 2);
+                    if (Math.abs(ddx) < this.w * 0.55 && (Math.sign(ddx) === this.face || Math.abs(ddx) < this.w * 0.25)) {
+                        const t = base.top();
+                        if (t === this || this.carries(t) || t.state === 'climb' || t.above || t.stackHeight() >= 5) continue;
+                        this.startClimb(t);
+                        break;
+                    }
+                }
+            }
+            if (this.state === 'ground' && near && this.jumpCD <= 0 && !this.above && Math.random() < 0.028 * dt) {
                 this.jumpCD = 1800 + Math.random() * 1200;
                 // prefer climbing a tower that's closer to the corgi
                 let best = null, bd = 1e9;
                 for (const o of obsArray) {
-                    if (!o.isLizard || o === this || o.markedForDeletion || o.state === 'air') continue;
+                    if (!o.isLizard || o === this || o.markedForDeletion || o.state === 'air' || o.state === 'climb') continue;
                     const t = o.top();
+                    if (t.state === 'climb') continue;
                     if (t === this || this.carries(t) || t.stackHeight() >= 5) continue;
                     const d = Math.abs((t.x + t.w / 2) - cx);
                     if (Math.abs(t.x - this.x) < 420 && d < bd) { bd = d; best = t; }
@@ -760,7 +808,7 @@ class Lizard {
             this.y += this.vy * dt;
             if (this.vy > 0) {
                 for (const o of obsArray) {
-                    if (!o.isLizard || o === this || o.markedForDeletion || o.state === 'air' || o.above || this.carries(o)) continue;
+                    if (!o.isLizard || o === this || o.markedForDeletion || o.state === 'air' || o.state === 'climb' || o.above || this.carries(o)) continue;
                     const landY = o.y - this.h * 0.78;
                     if (Math.abs((o.x + o.w / 2) - (this.x + this.w / 2)) < this.w * 0.5 && this.y >= landY - 6 && this.y <= landY + 24) {
                         this.state = 'stack'; this.below = o; o.above = this;
@@ -772,7 +820,8 @@ class Lizard {
             }
             if (this.state === 'air' && this.y >= this.groundY) { this.y = this.groundY; this.state = 'ground'; this.vx = this.vy = 0; }
         }
-        this.x = Math.max(-this.w, Math.min(SCREEN_WIDTH, this.x));
+        if (!this.entered && this.x > 0 && this.x < SCREEN_WIDTH - this.w) this.entered = true;
+        if (this.entered) this.x = Math.max(-this.w * 0.3, Math.min(SCREEN_WIDTH - this.w * 0.7, this.x));
     }
     draw(dtSec) {
         this.pivot.position.set(wx(this.x + this.w / 2), wy(this.y + this.h / 2), 0);
@@ -782,6 +831,7 @@ class Lizard {
         this.inner.rotation.y = this.yaw;
         let pose = 'stalk';
         if (this.state === 'air') pose = 'leap';
+        else if (this.state === 'climb') pose = 'climb';
         else if (this.state === 'stack') pose = this.above ? 'look' : 'reach';
         else if (this.turnT > 0 || this.freezeT > 0) pose = 'look';
         this.inner.userData.update(dtSec, pose);
@@ -1037,7 +1087,7 @@ function quickRestart() {
     corg.x = 100;
     score = 0;
     surviveLeft = (levelCfg().survive || 0) * 1000;
-    if (playMode === 'NORMAL' && levelCfg().lizards) { obstacles.push(new Lizard(true, -60), new Lizard(false, SCREEN_WIDTH - 20)); lizardTimer = 3000; }
+    if (playMode === 'NORMAL' && levelCfg().lizards) { spawnOpeningLizards(); invulnTimer = 1500; }
     levelCompleteTriggered = false;
     currentHealth = MAX_HEALTH;
     updateHealthHUD();
@@ -1553,6 +1603,14 @@ function spawnWave(t) {
     }
 }
 
+// Opening wave of the ambush: all off-screen, mostly on the far side from the corgi
+function spawnOpeningLizards() {
+    const W = 104 * MAILMAN_SCALE;
+    obstacles.push(
+        new Lizard(false, SCREEN_WIDTH + 20), new Lizard(false, SCREEN_WIDTH + 240),
+        new Lizard(false, SCREEN_WIDTH + 470), new Lizard(true, -W - 320));
+    lizardTimer = 3500;
+}
 // Level 2: reptilians keep creeping in from both sides
 let lizardTimer = 0;
 function spawnLizards(frameTime) {
@@ -1560,7 +1618,11 @@ function spawnLizards(frameTime) {
     const n = obstacles.filter(o => o.isLizard && !o.markedForDeletion).length;
     if (lizardTimer <= 0 && n < 8) {
         lizardTimer = 2600 + Math.random() * 1800;
-        obstacles.push(new Lizard(Math.random() < 0.5));
+        // come in from whichever side the corgi isn't hugging
+        let fromLeft = Math.random() < 0.5;
+        if (corg && corg.x < 260) fromLeft = false;
+        else if (corg && corg.x > SCREEN_WIDTH - 260 - corg.w) fromLeft = true;
+        obstacles.push(new Lizard(fromLeft));
     }
 }
 
@@ -1765,8 +1827,8 @@ function frame(t, render) {
                 hudCountdown.style.display = 'none'; gameState = 'PLAY'; lastSpawn = t;
                 if (playMode === 'NORMAL' && levelCfg().lizards) {
                     // the ambush picks up right where the cutscene left off
-                    obstacles.push(new Lizard(true, -60), new Lizard(true, 120), new Lizard(false, SCREEN_WIDTH - 200), new Lizard(false, SCREEN_WIDTH - 20));
-                    lizardTimer = 3000;
+                    spawnOpeningLizards();
+                    invulnTimer = 1500; // brief grace period so nothing hits you on frame one
                 }
             }
         } else if (gameState === 'CUTSCENE') {

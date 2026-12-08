@@ -526,6 +526,11 @@ export function buildHuman(o, opts) {
                 knee.rotation.z = -0.75 - Math.max(0, Math.sin(sp + 1.7)) * 0.7;
             } else if (state === 'leap') {
                 hip.rotation.z = 1.1 + (i ? 0.25 : -0.1); knee.rotation.z = -1.6;
+            } else if (state === 'climb') {
+                // alternating knee-up scramble
+                const cp = t * 9 + (i ? Math.PI : 0);
+                hip.rotation.z = 0.9 + Math.sin(cp) * 0.55;
+                knee.rotation.z = -1.3 - Math.max(0, Math.cos(cp)) * 0.5;
             } else if (state === 'reach' || state === 'look') {
                 hip.rotation.z = 0.25 + (i ? -0.1 : 0.1); knee.rotation.z = -0.45;
             } else {
@@ -537,6 +542,7 @@ export function buildHuman(o, opts) {
         if (state === 'stalk') { bob = -12 + Math.abs(Math.cos(t * 5.5)) * 3; lean = -0.42; }
         if (state === 'reach' || state === 'look') { bob = -8; lean = state === 'reach' ? 0.05 : -0.2; }
         if (state === 'leap') { bob = -6; lean = -0.5; }
+        if (state === 'climb') { bob = -10; lean = -0.55 + Math.sin(t * 9) * 0.06; }
         hips.position.y = 84 + bob;
         torso.rotation.z = lean;
         arms.forEach(({ sh, el, s }, i) => {
@@ -547,6 +553,7 @@ export function buildHuman(o, opts) {
             if (state === 'stalk') { sh.rotation.z = 1.25 + Math.sin(t * 2.7 + i * 1.3) * 0.18; el.rotation.z = 0.75 + Math.sin(t * 3.1 + i) * 0.2; sh.rotation.x = s * -0.15; return; }
             if (state === 'reach') { sh.rotation.z = 2.5 + Math.sin(t * 4 + i * 2) * 0.25; el.rotation.z = 0.3 + Math.sin(t * 5 + i) * 0.2; sh.rotation.x = s * 0.2; return; }
             if (state === 'leap') { sh.rotation.z = 2.2; el.rotation.z = 0.4; sh.rotation.x = s * 0.35; return; }
+            if (state === 'climb') { const cp = t * 9 + (i ? 0 : Math.PI); sh.rotation.z = 2.3 + Math.sin(cp) * 0.6; el.rotation.z = 0.5 + Math.max(0, Math.cos(cp)) * 0.9; sh.rotation.x = s * 0.15; return; }
             if (state === 'look') { sh.rotation.z = 0.9; el.rotation.z = 1.2; return; }
             if (o.prop === 'clipboard' || o.prop === 'parcel') { sh.rotation.z = 0.7; el.rotation.z = 1.2; sh.rotation.x = s * 0.25; return; }
             if (o.prop === 'push') { sh.rotation.z = 1.5 + Math.sin(t * 9) * 0.08; el.rotation.z = 0.1; return; }
@@ -554,7 +561,7 @@ export function buildHuman(o, opts) {
             sh.rotation.z = state === 'walk' ? -Math.sin(t * walkSp + (i ? Math.PI : 0)) * 0.5 : 0;
             el.rotation.z = state === 'walk' ? 0.35 : 0.1;
         });
-        if (propObj) propObj.visible = !['hang', 'hiss', 'stalk', 'reach', 'leap', 'look'].includes(state);
+        if (propObj) propObj.visible = !['hang', 'hiss', 'stalk', 'reach', 'leap', 'look', 'climb'].includes(state);
         head.rotation.z = state === 'shake' ? Math.sin(t * 50) * 0.15 : Math.sin(t * 4) * 0.03;
         head.rotation.x = 0; head.rotation.y = 0;
         if (lz && (state === 'stalk' || state === 'reach' || state === 'look')) {
@@ -570,7 +577,7 @@ export function buildHuman(o, opts) {
             head.userData.tongue.scale.x = ph < 0.35 ? Math.sin(ph / 0.35 * Math.PI) + 0.01 : 0.01;
         }
         if (jaw) jaw.rotation.z = state === 'hiss' ? -0.45 - Math.sin(t * 25) * 0.1
-            : (state === 'reach' || state === 'leap') ? -0.5 - Math.sin(t * 8) * 0.08
+            : (state === 'reach' || state === 'leap' || state === 'climb') ? -0.5 - Math.sin(t * 8) * 0.08
             : -0.1 - Math.max(0, Math.sin(t * 2)) * 0.15;
         if (tail) {
             tail.userData.segs.forEach((sg, i) => { sg.rotation.y = Math.sin(t * 4 - i * 0.8) * 0.25; sg.rotation.z = (i ? 0.15 : 0) + Math.sin(t * 3 - i) * 0.05; });
