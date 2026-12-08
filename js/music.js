@@ -112,6 +112,23 @@ class Music {
         if (this.timer) clearInterval(this.timer);
         this.timer = null;
         this.name = null;
+        this.paused = false;
+    }
+    // pause keeps the place in the song; resume picks up from the same step
+    pause() {
+        if (!this.timer) return;
+        clearInterval(this.timer);
+        this.timer = null;
+        this.paused = true;
+        if (this.out) this.out.gain.setTargetAtTime(0, getCtx().currentTime, 0.03);
+    }
+    resume() {
+        if (!this.paused || !this.track) { this.paused = false; return; }
+        const ctx = getCtx();
+        this.paused = false;
+        this.nextTime = ctx.currentTime + 0.06;
+        if (this.out) this.out.gain.setTargetAtTime(this.muted ? 0 : 0.55, ctx.currentTime, 0.03);
+        this.timer = setInterval(() => this.schedule(), 25);
     }
     toggleMute() {
         this.muted = !this.muted;

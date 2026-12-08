@@ -21,8 +21,19 @@ function memo(key, fn) {
     return cache.get(key);
 }
 
-// The lizard-head logo of the "postal service"
+// The lizard-head logo of the "postal service" (the artist's logo image, with a
+// drawn fallback in case it hasn't loaded)
+let logoImg = null;
+export function preloadLogo() {
+    return new Promise((res) => {
+        const im = new Image();
+        im.onload = () => { logoImg = im; res(); };
+        im.onerror = () => res();
+        im.src = 'assets/lizard_logo.png';
+    });
+}
 export function drawLizardLogo(ctx, x, y, w, h, bg, fg) {
+    if (logoImg) { ctx.drawImage(logoImg, x, y, w, h); return; }
     ctx.save();
     ctx.translate(x, y);
     ctx.fillStyle = fg || '#F3E2AE';

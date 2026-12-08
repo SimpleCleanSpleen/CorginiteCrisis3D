@@ -871,12 +871,20 @@ export function buildMailTruck(lizard) {
     for (const wx of [-130, 100]) for (const wz of [58, -58]) {
         const w = G(root, wx, 26, wz);
         const t = Cy(w, 0x2E2A2A, 26, 26, 16, 0, 0, 0, 18); t.rotation.x = Math.PI / 2;
-        const h = Cy(w, 0xE8D8C0, 12, 12, 17, 0, 0, 0, 12); h.rotation.x = Math.PI / 2;
+        const h = Cy(w, 0xE8D8C0, 13, 13, 17, 0, 0, 0, 12); h.rotation.x = Math.PI / 2;
+        // spokes + lug nuts so the spin reads clearly
+        for (let i = 0; i < 3; i++) { const sp = B(w, 0x8D4645, 24, 3, 18, 0, 0, 0); sp.rotation.z = i * Math.PI / 3; }
+        S(w, 0x8D4645, 4, 4, 9.5, 0, 0, 0);
         wheels.push(w);
     }
-    root.userData.update = (dt) => {
-        for (const w of wheels) w.rotation.z += dt * 10;
-        root.userData.t = (root.userData.t || 0) + dt;
+    const body = root.children.filter(c => !wheels.includes(c));
+    root.userData.update = (dt, speed) => {
+        const t = (root.userData.t = (root.userData.t || 0) + dt);
+        // roll: angle = distance / radius (speed is px per 60fps frame)
+        const spin = ((speed == null ? 3 : speed) * 60 * dt) / 26;
+        for (const w of wheels) w.rotation.z += spin;
+        const bounce = Math.sin(t * 9) * 1.2 + Math.sin(t * 23) * 0.4;
+        for (const c of body) c.position.y = (c.userData.baseY != null ? c.userData.baseY : (c.userData.baseY = c.position.y)) + bounce;
     };
     addOutlines(root);
     return root;

@@ -110,7 +110,7 @@ export class ActionScene {
         ];
         const truck = buildMailTruck(true);
         truck.position.set(300, GROUND_Y, -140);
-        truck.rotation.y = 0.2;
+        truck.rotation.y = 0;
         this.group.add(truck);
         this.truck = truck;
         // the crate
@@ -333,8 +333,7 @@ export class ActionScene {
             }
         }
         if (this.truck) {
-            this.truck.userData.update(this.truckLeaves ? dt : 0);
-            if (this.truckLeaves) this.truck.position.x -= 0; // parked; it just idles
+            this.truck.userData.update(dt, 0); // parked, engine idling
         }
         for (const s of this.sprites) {
             s.t += dt;

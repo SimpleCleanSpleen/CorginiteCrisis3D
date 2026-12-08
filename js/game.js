@@ -7,7 +7,7 @@ import { World, GROUND_Y } from './world.js';
 import { LANDMARKS, BACKDROP_FRONT, BACKDROP_MID, BACKDROP_FAR } from './buildings3d.js';
 import { ActionScene } from './cutscene.js';
 import { disposeModel, noOutline, GEO, addOutlines } from './toon.js';
-import { blobShadowTex, noiseTex } from './textures.js';
+import { blobShadowTex, noiseTex, preloadLogo } from './textures.js';
 import { initFirebase, account, onAccountChange, saveProgress, toggleLogin } from './firebase.js';
 import { sfx } from './sfx.js';
 import { music } from './music.js';
@@ -848,7 +848,7 @@ class Truck {
         this.w = TRUCK.bodyW * 1.05; this.h = TRUCK.h * 1.05;
         this.x = SCREEN_WIDTH + 40;
         this.y = SCREEN_HEIGHT - this.h - 14;
-        this.speedMult = 0.8;
+        this.speedMult = 0.45; // lumbers along slowly
         this.movingRight = false;
         this.markedForDeletion = false;
         this.currentWobble = 0;
@@ -856,7 +856,7 @@ class Truck {
         this.inner = buildMailTruck(false);
         this.inner.scale.setScalar(1.05);
         this.inner.position.set(20, -this.h / 2, -30);
-        this.inner.rotation.y = 0.22;
+        this.inner.rotation.y = 0; // perfectly side-on
         this.pivot.add(this.inner);
         actors.add(this.pivot);
         this.shadow = makeShadow();
@@ -880,7 +880,7 @@ class Truck {
     }
     draw(dtSec) {
         this.pivot.position.set(wx(this.x + this.w / 2), wy(this.y + this.h / 2), 0);
-        this.inner.userData.update(dtSec);
+        this.inner.userData.update(dtSec, currentObsSpeed * this.speedMult);
         placeShadow(this.shadow, this.x + this.w / 2, this.y + this.h, this.w * 1.2);
     }
     getRect() { return { x: this.x + 10, y: this.y + 20, w: this.w - 20, h: this.h - 20 }; }
@@ -1760,6 +1760,9 @@ function frame(t, render) {
         lastTime = t;
         const dtSec = frameTime / 1000;
         const paused = gameState === 'PAUSE' || gameState === 'CONTROLS' || gameState === 'OBJECTIVE' || gameState === 'TUTORIAL_TEXT';
+        const gamePaused = gameState === 'PAUSE' || gameState === 'OBJECTIVE' || (gameState === 'CONTROLS' && previousMenuState === 'PAUSE');
+        if (gamePaused && !music.paused) music.pause();
+        else if (!gamePaused && music.paused) music.resume();
         if (paused) { if (render) { renderer.render(scene, camera); requestAnimationFrame(loop); } return; }
         dt = Math.min(frameTime / 16.67, 2);
 
@@ -1965,6 +1968,7 @@ function frame(t, render) {
 
 // ------------------------------------------------------------------ boot
 async function boot() {
+    await preloadLogo();
     initFirebase();
     resize();
     initMenu();
