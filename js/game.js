@@ -21,16 +21,18 @@ const params = LOCAL_TESTING ? new URLSearchParams(location.search) : new URLSea
 
 // ------------------------------------------------------------------ levels
 const TOTAL_LEVELS = 5;
-const levelGoals = { 1: 10, 2: 0, 3: 10, 4: 10, 5: 10 }; // every mail level needs 10; later levels are harder instead
+const levelGoals = { 1: 10, 2: 0, 3: 10, 4: 10, 5: 0 }; // mail levels need 10; levels 2 & 5 are survival
 // Level 1: collect mail. Level 2: night-time lizard attack - just survive.
 // Level 3: ramp trucks launch bikes; ends with rescuing Barky Bella.
-// Level 4: play as Bella in a level like 3. Level 5: back to the corgi.
+// Level 4: play as Bella in a level like 3.
+// Level 5: Bella at night - the lizard ambush again, now with ramp trucks.
+// Levels get harder through new enemy types, not by getting faster.
 const LEVELS = {
     1: { theme: 'day' },
     2: { theme: 'night', lizards: true, survive: 75, aimDrones: true, droneSpeed: 1.25, noMail: true },
     3: { theme: 'day', trucks: true },
     4: { theme: 'dusk', trucks: true, hero: 'bella' },
-    5: { theme: 'day' },
+    5: { theme: 'night', hero: 'bella', lizards: true, trucks: true, survive: 75, aimDrones: true, droneSpeed: 1.25, noMail: true },
 };
 let surviveLeft = 0;
 let currentLevel = 1;
@@ -883,7 +885,7 @@ class Truck {
         this.markedForDeletion = false;
         this.currentWobble = 0;
         this.pivot = new THREE.Group();
-        this.inner = buildMailTruck(false);
+        this.inner = buildMailTruck(lizardsActive()); // a scaly driver at night
         this.inner.scale.setScalar(1.05);
         this.inner.position.set(20, -this.h / 2, -30);
         this.inner.rotation.y = 0; // perfectly side-on
@@ -1765,8 +1767,15 @@ function onLevelComplete() {
     if (currentLevel === 1) startCodecSequence(preLevel2Cutscene, go);
     else if (currentLevel === 2) startCodecSequence(postLevel2Cutscene, go);
     else if (currentLevel === 3) startCodecSequence(postLevel3Cutscene, go);
-    else if (currentLevel === 4) startCodecSequence([say(BARK, "Nice work, Bella. Corg, you're back on point - the sorting facility is close. Level " + nextLevel + ", let's move!")], go);
-    else startCodecSequence([say(BARK, 'YOU DID IT! The mail has been delivered and the neighborhood is safe. YOU ARE THE GOODEST DOGS!')], initMenu);
+    else if (currentLevel === 4) startCodecSequence([
+        say(BARK, "Nice work, Bella. Bad news: the sun's going down and the scales are swarming the sorting district - trucks and all."),
+        say(BELLA, "Lizards in the dark? Ew. Fine. I'll keep them busy."),
+        say(BARK, "Hold out until my mortar team is in range. Use those drones - and that mouth. Barklee out."),
+    ], go);
+    else startCodecSequence([
+        say(BELLA, "And THAT is how it's done. Periodt."),
+        say(BARK, 'YOU DID IT! The district is clear and the mail is safe - for now. YOU ARE THE GOODEST DOGS!'),
+    ], initMenu);
 }
 
 function hurtCorg(knock) {
@@ -1830,11 +1839,11 @@ function frame(t, render) {
         else if (action) world.update(0, dt, dtSec);
 
         if (gameState === 'PLAY' && playMode === 'NORMAL') {
-            // ramps up over the 10 pieces of mail (same as before for level 1),
-            // and each later level starts further along the ramp
-            const dm = Math.min(1, Math.min(score, 10) / 10 * 0.4 + (currentLevel - 1) * 0.15);
-            currentObsSpeed = BASE_OBSTACLE_SPEED + dm * 5.0 + currentLevel * 0.5;
-            currentObsFreq = BASE_OBSTACLE_FREQUENCY - dm * 600 - currentLevel * 50;
+            // same pace in every level (a gentle ramp as you collect mail);
+            // difficulty comes from new enemy types instead
+            const dm = Math.min(score, 10) / 10 * 0.4;
+            currentObsSpeed = BASE_OBSTACLE_SPEED + dm * 5.0 + 0.5;
+            currentObsFreq = BASE_OBSTACLE_FREQUENCY - dm * 600 - 50;
         } else currentObsSpeed = BASE_OBSTACLE_SPEED;
 
         if (gameState === 'WALK_IN' && playMode === 'NORMAL') {
