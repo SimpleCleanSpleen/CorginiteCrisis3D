@@ -1,0 +1,1442 @@
+// Corginite Crisis 3D — the original 2D game's rules and level flow, rendered as
+// a 2.5D side-scroller with Three.js. Game logic still runs in the original
+// 1600x900 "pixel" play field; models are placed in a matching 3D world.
+import * as THREE from 'three';
+import { buildCorgi, buildDrone, buildWalker, buildBiker, buildMail, buildBone, DRONE_ASPECT, WALKERS, BIKERS, LIZARD_SKINS } from './models.js';
+import { World, GROUND_Y } from './world.js';
+import { ActionScene } from './cutscene.js';
+import { disposeModel, noOutline, GEO, addOutlines } from './toon.js';
+import { blobShadowTex, noiseTex } from './textures.js';
+import { initFirebase, account, onAccountChange, saveProgress, toggleLogin } from './firebase.js';
+import { sfx } from './sfx.js';
+
+const params = new URLSearchParams(location.search);
+
+// ------------------------------------------------------------------ levels
+const TOTAL_LEVELS = 5;
+const levelGoals = { 1: 10, 2: 15, 3: 20, 4: 25, 5: 35 };
+// Level 2 is the night-time lizard attack: every enemy is a reptilian.
+const LEVELS = {
+    1: { theme: 'day', lizards: false },
+    2: { theme: 'night', lizards: true },
+    3: { theme: 'day', lizards: false },
+    4: { theme: 'day', lizards: false },
+    5: { theme: 'day', lizards: false },
+};
+let currentLevel = 1;
+let levelCompleteTriggered = false;
+
+// ------------------------------------------------------------------ DOM
+const $ = (id) => document.getElementById(id);
+const canvas = $('gameCanvas');
+const wrapper = $('game-wrapper');
+const startMenu = $('start-menu'), levelMenu = $('level-menu'), scoreMenu = $('score-menu'), pauseMenu = $('pause-menu');
+const controlsMenu = $('controls-menu'), objectiveMenu = $('objective-menu'), devMenu = $('dev-menu'), tutorialMenu = $('tutorial-menu');
+const codecMenu = $('codec-menu');
+const hudScore = $('hud-score'), hudLevelInd = $('hud-level-indicator'), tutorialProgressHUD = $('tutorial-progress');
+const hudHealth = $('hud-health'), hudCountdown = $('hud-countdown'), hudGameover = $('hud-gameover'), tutorialMsgBox = $('tutorial-msg-box');
+const viewerHud = $('viewer-hud');
+const bgm = $('bgm');
+bgm.volume = 0.15;
+
+// ------------------------------------------------------------------ renderer
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: params.has('shot') });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+const FOV = 30;
+const GAME_W = 1600, GAME_H = 900, SCREEN_HEIGHT = GAME_H;
+let SCREEN_WIDTH = GAME_W;
+const D = (GAME_H / 2) / Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+const camera = new THREE.PerspectiveCamera(FOV, GAME_W / GAME_H, 10, 16000);
+camera.position.set(0, 0, D);
+const cam = { pos: new THREE.Vector3(0, 0, D), look: new THREE.Vector3(0, 0, 0), curLook: new THREE.Vector3(0, 0, 0), shake: 0, speed: 3 };
+function setCameraTarget(pos, look, speed) { cam.pos.copy(pos); cam.look.copy(look); cam.speed = speed || 3; }
+function resetCamera() { setCameraTarget(new THREE.Vector3(0, 0, D), new THREE.Vector3(0, 0, 0), 3); }
+
+const world = new World(scene, camera);
+const actors = new THREE.Group();
+scene.add(actors);
+
+// px (top-left origin, y down) -> world
+const wx = (px) => px - SCREEN_WIDTH / 2;
+const wy = (py) => GAME_H / 2 - py;
+
+// ------------------------------------------------------------------ sizing
+let CORGI_SCALE = 1.2, BIKE_SCALE = 1.2, MAILMAN_SCALE = 1.2, BASE_DRONE_WIDTH = 213, ITEM_SCALE = 1.0;
+window.isPortraitDevice = false;
+
+function resize() {
+    const isPortrait = window.innerHeight > window.innerWidth;
+    window.isPortraitDevice = isPortrait;
+    const viewW = isPortrait ? window.innerHeight : window.innerWidth;
+    const viewH = isPortrait ? window.innerWidth : window.innerHeight;
+    SCREEN_WIDTH = GAME_H * (viewW / viewH);
+    if (isPortrait) {
+        wrapper.style.transform = 'rotate(90deg)';
+        wrapper.style.width = viewW + 'px';
+        wrapper.style.height = viewH + 'px';
+        wrapper.style.top = ((window.innerHeight - viewH) / 2) + 'px';
+        wrapper.style.left = ((window.innerWidth - viewW) / 2) + 'px';
+    } else {
+        wrapper.style.transform = '';
+        wrapper.style.width = '100vw'; wrapper.style.height = '100vh';
+        wrapper.style.top = '0'; wrapper.style.left = '0';
+    }
+    renderer.setSize(viewW, viewH);
+    camera.aspect = viewW / viewH;
+    camera.updateProjectionMatrix();
+    const m = isPortrait ? 1.35 : 1.0;
+    CORGI_SCALE = 1.2 * m; BIKE_SCALE = 1.2 * m; MAILMAN_SCALE = 1.2 * m; BASE_DRONE_WIDTH = 213 * m; ITEM_SCALE = m;
+    if (corg) { corg.w = 121 * CORGI_SCALE; corg.h = 86 * CORGI_SCALE; corg.fitModel(); }
+    world.resize(SCREEN_WIDTH);
+}
+window.addEventListener('resize', resize);
+
+// ------------------------------------------------------------------ constants (from the 2D game)
+const GRAVITY = 0.4, FLAP_STRENGTH = -10;
+const BASE_OBSTACLE_SPEED = 6.0, BASE_OBSTACLE_FREQUENCY = 1200, BACKGROUND_SCROLL_SPEED = 2.8;
+let currentObsSpeed = BASE_OBSTACLE_SPEED, currentObsFreq = BASE_OBSTACLE_FREQUENCY;
+const MAX_HEALTH = 3;
+let currentHealth = MAX_HEALTH, invulnTimer = 0;
+let dt = 1, gameState = 'MENU', playMode = 'NORMAL', countdownTimer = 0, previousMenuState = 'MENU', currentDevEnemy = null;
+let tutorialQueue = [], currentTutType = null, tutPhase = 0, tutProgress = 0, tutGoal = 0, isAllTutorials = false;
+const keys = { left: false, right: false, down: false, shift: false };
+
+function colliderect(r1, r2) {
+    return r1.x < r2.x + r2.w && r1.x + r1.w > r2.x && r1.y < r2.y + r2.h && r1.y + r1.h > r2.y;
+}
+
+function updateHealthHUD() {
+    hudHealth.innerHTML = '';
+    for (let i = 0; i < MAX_HEALTH; i++) {
+        const fill = i < currentHealth ? '#DA6A5C' : '#924A48';
+        hudHealth.innerHTML += `<svg width="45" height="45" viewBox="0 0 24 24" fill="${fill}" stroke="#8D4645" stroke-width="2" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>`;
+    }
+}
+
+// ------------------------------------------------------------------ particles (3D)
+const particleMats = new Map();
+function pMat(color) {
+    if (!particleMats.has(color)) {
+        const m = noOutline(new THREE.MeshBasicMaterial({ color, transparent: true }));
+        m.userData.cached = true;
+        particleMats.set(color, m);
+    }
+    return particleMats.get(color);
+}
+let particles = [];
+// world-space particles; speed ~ px per frame
+function spawnParticlesWorld(x, y, z, colors, count, speed, chunky) {
+    for (let i = 0; i < count; i++) {
+        const color = Array.isArray(colors) ? colors[Math.floor(Math.random() * colors.length)] : colors;
+        const mesh = new THREE.Mesh(chunky ? GEO.box : GEO.sphereLo, pMat(typeof color === 'string' ? new THREE.Color(color).getHex() : color));
+        const size = (chunky ? 8 + Math.random() * 10 : 8 + Math.random() * 14) * ITEM_SCALE;
+        mesh.scale.setScalar(size);
+        mesh.position.set(x, y, z || 0);
+        actors.add(mesh);
+        const sp = speed || 5;
+        particles.push({ mesh, vx: (Math.random() - 0.5) * 2 * sp, vy: (Math.random() - 0.3) * 2 * sp, vz: (Math.random() - 0.5) * 2 * sp, life: 1, decay: 0.02 + Math.random() * 0.03, size, spin: chunky ? (Math.random() - 0.5) * 0.4 : 0 });
+    }
+}
+function spawnParticles(px, py, colors, count) { spawnParticlesWorld(wx(px), wy(py), 20, colors, count, 5); }
+function updateParticles() {
+    for (const p of particles) {
+        p.mesh.position.x += p.vx * dt; p.mesh.position.y += p.vy * dt; p.mesh.position.z += p.vz * dt;
+        p.vy -= 0.15 * dt;
+        p.life -= p.decay * dt;
+        p.mesh.scale.setScalar(Math.max(0.01, p.size * Math.max(0, p.life)));
+        if (p.spin) { p.mesh.rotation.x += p.spin; p.mesh.rotation.y += p.spin; }
+    }
+    particles = particles.filter(p => { if (p.life <= 0) { actors.remove(p.mesh); return false; } return true; });
+}
+function clearParticles() { particles.forEach(p => actors.remove(p.mesh)); particles = []; }
+
+// blob shadows on the street
+const shadowMat = noOutline(new THREE.MeshBasicMaterial({ map: blobShadowTex(), transparent: true, depthWrite: false }));
+shadowMat.userData.cached = true;
+const shadowGeo = new THREE.PlaneGeometry(1, 1); shadowGeo.userData.shared = true;
+function makeShadow() {
+    const m = new THREE.Mesh(shadowGeo, shadowMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = GROUND_Y + 1.5;
+    m.renderOrder = -1;
+    actors.add(m);
+    return m;
+}
+function placeShadow(sh, cx, bottomPy, width) {
+    const height = Math.max(0, (SCREEN_HEIGHT - 30) - bottomPy);
+    const f = Math.max(0.25, 1 - height / 900);
+    sh.position.x = wx(cx);
+    sh.position.z = 10;
+    sh.scale.set(width * f, width * 0.35 * f, 1);
+    sh.visible = true;
+}
+
+// ------------------------------------------------------------------ CORGI
+const corgModel = buildCorgi();
+actors.add(corgModel);
+const corgShadow = makeShadow();
+const ghostPool = [];
+function makeGhost() {
+    const g = corgModel.clone(true);
+    const mat = noOutline(new THREE.MeshBasicMaterial({ color: 0x9FD0C0, transparent: true, opacity: 0.4, depthWrite: false }));
+    g.traverse(o => { if (o.isMesh) { o.material = mat; if (o.userData.isHull) o.visible = false; } });
+    g.userData.mat = mat;
+    g.visible = false;
+    actors.add(g);
+    return g;
+}
+function copyPose(src, dst) {
+    const a = [], b = [];
+    src.traverse(o => a.push(o)); dst.traverse(o => b.push(o));
+    for (let i = 0; i < a.length && i < b.length; i++) { b[i].position.copy(a[i].position); b[i].quaternion.copy(a[i].quaternion); b[i].scale.copy(a[i].scale); }
+}
+for (let i = 0; i < 6; i++) ghostPool.push(makeGhost());
+
+class Corg {
+    constructor() {
+        this.w = 121 * CORGI_SCALE;
+        this.h = 86 * CORGI_SCALE;
+        this.x = -200;
+        this.y = SCREEN_HEIGHT - this.h - 30;
+        this.velocity = 0;
+        this.ridingDrone = null;
+        this.isDashing = false;
+        this.dashTimer = 0;
+        this.dashCooldown = 0;
+        this.dashSpeed = 0;
+        this.afterImages = [];
+        this.pose = 'stand';
+        this.fitModel();
+    }
+    fitModel() { corgModel.scale.setScalar(this.w / 145); }
+    flap() {
+        if (this.isDashing || gameState === 'WALK_IN' || gameState === 'CUTSCENE') return;
+        this.ridingDrone = null;
+        this.velocity = FLAP_STRENGTH;
+        sfx.jump();
+    }
+    update(frameTime) {
+        if (invulnTimer > 0) invulnTimer -= frameTime;
+        if (keys.shift && this.dashCooldown <= 0 && !this.isDashing && gameState === 'PLAY') {
+            this.isDashing = true;
+            this.dashTimer = 250;
+            this.dashCooldown = 1500;
+            this.dashSpeed = (this.w * 3) / (250 / 16.67);
+            this.ridingDrone = null;
+            sfx.dash();
+        }
+        if (this.isDashing) {
+            this.x += this.dashSpeed * dt;
+            this.dashTimer -= frameTime;
+            this.velocity = 0;
+            if (this.dashTimer % 40 < 20) this.afterImages.push({ x: this.x, y: this.y, life: 0.8, ghost: null });
+            if (this.dashTimer <= 0 || this.x >= SCREEN_WIDTH - this.w) this.isDashing = false;
+        } else if (this.ridingDrone) {
+            if (this.dashCooldown > 0) this.dashCooldown -= frameTime;
+            const d = this.ridingDrone;
+            const speed = d.speedMult === 0 ? currentObsSpeed * dt : currentObsSpeed * d.speedMult * dt;
+            if (keys.down && !d.isFalling && gameState === 'PLAY') {
+                d.isGuidedDescending = true;
+                d.guideDir = 0;
+                if (keys.left) d.guideDir = -1;
+                if (keys.right) d.guideDir = 1;
+            } else {
+                d.isGuidedDescending = false;
+                d.guidedTimer = 0;
+            }
+            let dSpeedX;
+            if (d.isGuidedDescending) {
+                if (d.guideDir === -1) dSpeedX = -6 * dt;
+                else if (d.guideDir === 1) dSpeedX = 6 * dt;
+                else dSpeedX = d.movingRight ? speed * 0.5 : -(speed * 0.5);
+            } else {
+                dSpeedX = d.movingRight ? speed : -speed;
+            }
+            if (d.speedMult === 0 && !d.isGuidedDescending) dSpeedX = 0;
+            this.x += dSpeedX;
+            if (gameState === 'PLAY') {
+                if (keys.left) this.x -= 7.2 * dt;
+                if (keys.right) this.x += 7.2 * dt;
+            }
+            const cCenterX = this.x + this.w / 2;
+            if (cCenterX < d.x || cCenterX > d.x + d.w || d.isFalling) {
+                this.ridingDrone = null;
+                if (d.isGuidedDescending) { d.isGuidedDescending = false; d.guidedTimer = 0; }
+            } else {
+                const dRect = d.getRect();
+                let verticalOffset = 0.15 * d.h;
+                if (d.droneIndex === 5) verticalOffset = 0.05 * d.h;
+                if (d.droneIndex === 6) verticalOffset = 0.22 * d.h;
+                this.y = dRect.y + verticalOffset - this.h - 10;
+                this.velocity = 0;
+            }
+        } else {
+            if (this.dashCooldown > 0) this.dashCooldown -= frameTime;
+            this.velocity += GRAVITY * dt;
+            this.y += this.velocity * dt;
+        }
+        this.afterImages.forEach(ai => ai.life -= 0.05 * dt);
+        this.afterImages = this.afterImages.filter(ai => { if (ai.life > 0) return true; if (ai.ghost) ai.ghost.visible = false; return false; });
+        const bottomLimit = SCREEN_HEIGHT - this.h - 30;
+        this.y = Math.max(0, Math.min(bottomLimit, this.y));
+        const isGrounded = this.y >= bottomLimit - 1;
+        if (gameState === 'PLAY' && !this.isDashing && !this.ridingDrone) {
+            const moveSpeed = 7.2 * dt;
+            const driftSpeed = BACKGROUND_SCROLL_SPEED * 0.2 * dt;
+            if (keys.left) this.x -= moveSpeed;
+            else if (keys.right) this.x += moveSpeed;
+            else if (playMode === 'NORMAL' || playMode === 'DEV') this.x -= driftSpeed;
+            if (keys.down) this.velocity += GRAVITY * 4 * dt;
+            this.x = Math.max(0, Math.min(SCREEN_WIDTH - this.w, this.x));
+        } else if (gameState === 'PLAY' && !this.isDashing) {
+            this.x = Math.max(0, Math.min(SCREEN_WIDTH - this.w, this.x));
+        }
+        const isMoving = keys.left || keys.right || gameState === 'WALK_IN' || (gameState === 'COUNTDOWN' && this.x < 100);
+        const isJumpingUp = this.velocity < 0 && !this.ridingDrone && !this.isDashing;
+        const isDiving = keys.down && this.velocity > 0 && !isGrounded && !this.ridingDrone && !this.isDashing && gameState !== 'WALK_IN';
+        if (this.isDashing) this.pose = 'dash';
+        else if (isDiving) this.pose = 'dive';
+        else if (isJumpingUp) this.pose = 'jump';
+        else if (isGrounded || this.ridingDrone) this.pose = (this.ridingDrone && !isMoving) ? 'stand' : 'walk';
+        else this.pose = 'fall';
+    }
+    draw(dtSec) {
+        corgModel.visible = !(invulnTimer > 0 && Math.floor(performance.now() / 90) % 2 === 0);
+        corgModel.position.set(wx(this.x + this.w / 2), wy(this.y + this.h), 30);
+        corgModel.rotation.set(0, -0.3, 0);
+        corgModel.userData.update(dtSec, this.pose);
+        // afterimages
+        let gi = 0;
+        for (const ai of this.afterImages) {
+            if (!ai.ghost) {
+                ai.ghost = ghostPool.find(g => !g.visible) || null;
+                if (ai.ghost) { copyPose(corgModel, ai.ghost); ai.ghost.visible = true; ai.ghost.position.set(wx(ai.x + this.w / 2), wy(ai.y + this.h), 10); }
+            }
+            if (ai.ghost) ai.ghost.userData.mat.opacity = ai.life * 0.45;
+            gi++;
+        }
+        const groundedBottom = this.y + this.h;
+        placeShadow(corgShadow, this.x + this.w / 2, groundedBottom, this.w * 0.9);
+    }
+    getRect() { return { x: this.x + this.w * 0.15, y: this.y + this.h * 0.2, w: this.w * 0.7, h: this.h * 0.65 }; }
+    hide() { corgModel.visible = false; corgShadow.visible = false; this.afterImages.forEach(a => { if (a.ghost) a.ghost.visible = false; }); this.afterImages = []; }
+}
+
+// ------------------------------------------------------------------ OBSTACLES
+const DRONE_KEYS = ['a', 'b', 'c', 'd', 'e', 3, 4];
+const levelCfg = () => LEVELS[currentLevel] || LEVELS[1];
+const lizardsActive = () => playMode === 'NORMAL' && levelCfg().lizards;
+
+class Obstacle {
+    constructor(type, lane, isBigDrone, spawnLeft, specificType, stationary) {
+        lane = lane || 0; isBigDrone = !!isBigDrone; spawnLeft = !!spawnLeft; stationary = !!stationary;
+        const jitter = stationary ? 0 : (Math.random() - 0.5) * 80;
+        this.type = type;
+        const laneHeight = (SCREEN_HEIGHT * (2 / 3)) / 3;
+        this.wobbleTimer = Math.random() * Math.PI * 2;
+        this.wobbleSpeed = 0.04 + Math.random() * 0.04;
+        this.wobbleAmp = stationary ? 4 : (8 + Math.random() * 8);
+        this.currentWobble = 0;
+        this.isFalling = false; this.fallVy = 0; this.rotation = 0; this.rotationSpeed = 0;
+        this.markedForDeletion = false; this.isGuidedDescending = false; this.guidedTimer = 0; this.guideDir = 0;
+        this.speedMult = stationary ? 0 : 1.0;
+        this.fallReason = null; this.counted = false;
+        this.variant = null;
+        if (specificType) {
+            if (specificType.startsWith('drone')) {
+                this.type = 'drone';
+                const map = { drone1a: 0, drone1b: 1, drone1c: 2, drone1d: 3, drone1e: 4, drone3: 5, drone4: 6 };
+                this.droneIndex = map[specificType];
+                if (this.droneIndex === 6) isBigDrone = true;
+                if (!stationary) this.speedMult = this.droneIndex === 6 ? 1.25 : 1.0;
+            } else if (specificType.startsWith('mailman') || specificType.startsWith('walker')) {
+                this.type = 'mailman';
+                this.variant = parseInt(specificType.replace(/\D/g, ''), 10) || 0;
+                if (!stationary) this.speedMult = 0.75;
+            } else if (specificType.startsWith('bike')) {
+                this.type = 'bike';
+                this.variant = parseInt(specificType.replace(/\D/g, ''), 10) || 0;
+                if (!stationary) this.speedMult = 2.5;
+            } else if (specificType.startsWith('lizard')) {
+                this.type = specificType.includes('bike') ? 'bike' : 'mailman';
+                this.variant = parseInt(specificType.replace(/\D/g, ''), 10) || 0;
+                this.lizard = true;
+                if (!stationary) this.speedMult = this.type === 'bike' ? 2.5 : 0.75;
+            }
+        }
+        if (this.lizard === undefined) this.lizard = lizardsActive();
+        if (this.type === 'bike') {
+            if (!stationary) this.speedMult = 2.5;
+            this.w = 104 * BIKE_SCALE; this.h = 156 * BIKE_SCALE;
+            this.y = SCREEN_HEIGHT - (this.h + 10);
+            this.x = SCREEN_WIDTH + jitter;
+            this.movingRight = false;
+        } else if (this.type === 'mailman') {
+            if (!stationary) this.speedMult = 0.75;
+            this.w = 104 * MAILMAN_SCALE; this.h = 156 * MAILMAN_SCALE;
+            this.y = SCREEN_HEIGHT - (this.h + 10);
+            this.x = SCREEN_WIDTH + jitter;
+            this.movingRight = false;
+        } else {
+            this.w = BASE_DRONE_WIDTH;
+            if (isBigDrone) {
+                if (this.droneIndex === undefined) this.droneIndex = 6;
+                if (!stationary) this.speedMult = 1.25;
+                this.isScriptedDescending = false;
+                if (spawnLeft) {
+                    this.x = stationary ? 200 : (-this.w - Math.random() * 100);
+                    this.movingRight = true;
+                    this.descendTriggerX = SCREEN_WIDTH / 2 + Math.random() * (SCREEN_WIDTH / 2);
+                } else {
+                    this.x = stationary ? SCREEN_WIDTH / 2 - this.w / 2 : SCREEN_WIDTH + jitter;
+                    this.movingRight = false;
+                    this.descendTriggerX = Math.random() * (SCREEN_WIDTH / 2);
+                }
+            } else {
+                if (this.droneIndex === undefined) {
+                    if (Math.random() < 0.25) this.droneIndex = 5;
+                    else this.droneIndex = Math.floor(Math.random() * 5);
+                }
+                this.x = stationary ? SCREEN_WIDTH / 2 - this.w / 2 : SCREEN_WIDTH + jitter;
+                this.movingRight = false;
+            }
+            this.h = this.w * DRONE_ASPECT[DRONE_KEYS[this.droneIndex]];
+            this.y = isBigDrone ? (lane + 1) * laneHeight - this.h / 2 : lane * laneHeight + laneHeight / 2 - this.h / 2;
+        }
+        this.buildModel();
+    }
+
+    buildModel() {
+        this.pivot = new THREE.Group();
+        let inner;
+        if (this.type === 'drone') {
+            const v = DRONE_KEYS[this.droneIndex];
+            const hangerIdx = Math.floor(Math.random() * WALKERS.length);
+            const opts = { w: this.w };
+            if (v === 4) {
+                opts.hanger = WALKERS[hangerIdx];
+                if (this.lizard) opts.hangerLizard = Math.floor(Math.random() * LIZARD_SKINS.length);
+            }
+            inner = buildDrone(v, opts);
+            inner.position.y = this.h / 2;
+            inner.rotation.y = 0.35;
+            this.yaw = 0.35;
+        } else if (this.type === 'mailman') {
+            const v = this.variant != null ? this.variant : Math.floor(Math.random() * WALKERS.length);
+            this.variant = v;
+            inner = buildWalker(v, this.lizard ? Math.floor(Math.random() * LIZARD_SKINS.length) : null);
+            inner.scale.setScalar(this.h / 187);
+            inner.position.y = -this.h / 2 + 10;
+            inner.rotation.y = -Math.PI + 0.3;
+        } else {
+            const v = this.variant != null ? this.variant : Math.floor(Math.random() * BIKERS.length);
+            this.variant = v;
+            inner = buildBiker(v, this.lizard ? Math.floor(Math.random() * LIZARD_SKINS.length) : null);
+            inner.scale.setScalar(this.h / 187);
+            inner.position.y = -this.h / 2 + 10;
+            inner.rotation.y = -Math.PI + 0.3;
+        }
+        this.inner = inner;
+        this.pivot.add(inner);
+        actors.add(this.pivot);
+        this.shadow = makeShadow();
+    }
+
+    remove() {
+        actors.remove(this.pivot);
+        disposeModel(this.pivot);
+        actors.remove(this.shadow);
+    }
+
+    update(obsArray, frameTime) {
+        const speed = currentObsSpeed * this.speedMult;
+        if (this.isGuidedDescending && !this.isFalling) {
+            this.guidedTimer = (this.guidedTimer || 0) + (frameTime || 16.67);
+            this.y += 2.5 * dt;
+            if (this.guideDir === -1) this.x -= 6 * dt;
+            else if (this.guideDir === 1) this.x += 6 * dt;
+            else this.x += (this.movingRight ? 1 : -1) * speed * 0.5 * dt;
+            if (this.guidedTimer > 600) {
+                this.isGuidedDescending = false;
+                this.isFalling = true;
+                this.fallReason = 'guided';
+                const timeToFall = (SCREEN_WIDTH / 4) / currentObsSpeed;
+                this.fallVy = (SCREEN_HEIGHT - this.y) / timeToFall;
+                this.rotationSpeed = 0.05;
+                spawnParticles(this.x + this.w / 2, this.y, ['#8D4645', '#BA5851', '#C97062'], 30);
+                sfx.sploot();
+                invulnTimer = 500;
+                corg.velocity = FLAP_STRENGTH * 0.7;
+            }
+        } else if (!this.isFalling) {
+            let mult = 1;
+            if (gameState === 'MENU' || gameState === 'SCORE_MENU' || gameState === 'WALK_IN') mult = this.movingRight ? 0.4 : 0.3;
+            else if (gameState === 'ZOOM_OUT') mult = 3;
+            this.x += (this.movingRight ? 1 : -1) * speed * mult * dt;
+        }
+        if (this.type === 'drone') {
+            this.wobbleTimer += this.wobbleSpeed * dt;
+            this.currentWobble = Math.sin(this.wobbleTimer) * this.wobbleAmp;
+            if (this.droneIndex === 6 && !this.isFalling && !this.isGuidedDescending && this.speedMult > 0) {
+                const trig = this.movingRight ? this.x > this.descendTriggerX : this.x < this.descendTriggerX;
+                if (!this.isScriptedDescending && trig) {
+                    this.isScriptedDescending = true;
+                    this.scriptedFallVy = (SCREEN_HEIGHT - this.y) / ((SCREEN_WIDTH * 0.75) / speed);
+                    this.wobbleAmp *= 3; this.wobbleSpeed *= 3;
+                }
+            }
+            if (this.isFalling || this.isScriptedDescending) {
+                this.y += (this.isFalling ? this.fallVy : this.scriptedFallVy) * dt;
+                if (this.isFalling) this.rotation += this.rotationSpeed * dt;
+                if (this.y + this.h >= SCREEN_HEIGHT) {
+                    this.markedForDeletion = true;
+                    spawnParticles(this.x + this.w / 2, this.y + this.h, ['#8D4645', '#DA6A5C', '#E99467', '#F1B576'], 40);
+                    if (gameState === 'PLAY') sfx.crash();
+                } else if (obsArray) {
+                    obsArray.forEach(other => {
+                        if (other !== this && !other.markedForDeletion && colliderect(this.getRect(), other.getRect())) {
+                            if (other.type === 'mailman' || other.type === 'bike') {
+                                this.markedForDeletion = true;
+                                other.markedForDeletion = true;
+                                spawnParticles(other.x + other.w / 2, other.y + other.h / 2, ['#8D4645', '#DA6A5C', '#E99467', '#EBD188'], 50);
+                                sfx.crash();
+                            } else if (other.type === 'drone' && !other.isFalling) {
+                                other.isFalling = true;
+                                other.fallVy = (SCREEN_HEIGHT - other.y) / ((SCREEN_WIDTH / 4) / currentObsSpeed);
+                                this.rotationSpeed = this.rotationSpeed || 0.05;
+                                other.rotationSpeed = -this.rotationSpeed;
+                                spawnParticles(other.x + other.w / 2, other.y + other.h / 2, ['#8D4645', '#BA5851'], 20);
+                            }
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    draw(dtSec) {
+        const drawY = this.y + this.currentWobble;
+        this.pivot.position.set(wx(this.x + this.w / 2), wy(drawY + this.h / 2), 0);
+        this.pivot.rotation.z = -this.rotation;
+        this.inner.scale.x = Math.abs(this.inner.scale.x) * (this.movingRight && this.type === 'drone' ? -1 : 1);
+        if (this.type === 'drone') {
+            this.inner.rotation.z = this.isFalling ? 0 : (this.isGuidedDescending ? -0.15 : 0.06) * (this.movingRight ? -1 : 1);
+            this.inner.rotation.y = this.movingRight ? -this.yaw : this.yaw;
+        }
+        this.inner.userData.update(dtSec, this.isFalling ? 'falling' : 'walk');
+        placeShadow(this.shadow, this.x + this.w / 2, this.y + this.h, this.type === 'drone' ? this.w * 0.8 : this.w * 1.1);
+    }
+
+    getRect() {
+        const hitY = this.y + this.currentWobble;
+        if (this.type === 'mailman' || this.type === 'bike')
+            return { x: this.x + this.w * 0.3, y: hitY + this.h * 0.1, w: this.w * 0.4, h: this.h * 0.85 };
+        if (this.droneIndex === 6)
+            return { x: this.x + this.w * 0.3, y: hitY + this.h * 0.05, w: this.w * 0.4, h: this.h * 0.95 };
+        return { x: this.x + this.w * 0.3, y: hitY + this.h * 0.3, w: this.w * 0.4, h: this.h * 0.7 };
+    }
+}
+
+class Pickup {
+    constructor(kind, lane, stationary, fixedX, fixedY) {
+        this.kind = kind;
+        this.stationary = !!stationary;
+        const big = kind === 'mail';
+        this.w = (big ? 80 : 60) * ITEM_SCALE; this.h = (big ? 80 : 50) * ITEM_SCALE;
+        const laneHeight = (SCREEN_HEIGHT * (2 / 3)) / 3;
+        this.x = stationary && fixedX != null ? fixedX : SCREEN_WIDTH;
+        this.y = stationary && fixedY != null ? fixedY : lane * laneHeight + laneHeight / 2 - this.h / 2;
+        this.collected = false;
+        this.model = big ? buildMail() : buildBone();
+        this.model.scale.setScalar(ITEM_SCALE * (big ? 1.05 : 1.1));
+        actors.add(this.model);
+        this.shadow = makeShadow();
+    }
+    update() { if (!this.stationary) this.x -= currentObsSpeed * dt; }
+    draw(dtSec) {
+        this.model.visible = !this.collected;
+        this.model.position.set(wx(this.x + this.w / 2), wy(this.y + this.h / 2), 20);
+        this.model.userData.update(dtSec);
+        placeShadow(this.shadow, this.x + this.w / 2, this.y + this.h, this.w * 0.7);
+    }
+    getRect() { return { x: this.x, y: this.y, w: this.w, h: this.h }; }
+    remove() { actors.remove(this.model); actors.remove(this.shadow); }
+}
+
+let corg, obstacles = [], icons = [], bones = [], score = 0, topScore = 0, lastSpawn = 0;
+let lastOpenLanes = [0, 1, 2];
+
+function clearEntities() {
+    obstacles.forEach(o => o.remove());
+    icons.forEach(m => m.remove());
+    bones.forEach(b => b.remove());
+    obstacles = []; icons = []; bones = [];
+    clearParticles();
+}
+
+const allMenus = [startMenu, levelMenu, scoreMenu, pauseMenu, controlsMenu, objectiveMenu, devMenu, tutorialMenu, codecMenu];
+function hideMenus() { allMenus.forEach(m => m.style.display = 'none'); }
+
+function initMenu() {
+    clearEntities();
+    stopAction();
+    hideMenus();
+    startMenu.style.display = 'flex';
+    viewerHud.style.display = 'none';
+    hudScore.style.display = 'none'; hudLevelInd.style.display = 'none'; tutorialProgressHUD.style.display = 'none';
+    hudHealth.style.display = 'none'; hudCountdown.style.display = 'none'; hudGameover.style.display = 'none';
+    closeViewer();
+    corg = new Corg();
+    corg.x = 100;
+    score = 0;
+    Object.keys(keys).forEach(k => keys[k] = false);
+    currentObsSpeed = BASE_OBSTACLE_SPEED;
+    currentObsFreq = BASE_OBSTACLE_FREQUENCY;
+    resize();
+    lastOpenLanes = window.isPortraitDevice ? [1, 2] : [0, 1, 2];
+    gameState = 'MENU';
+    playMode = 'NORMAL';
+    currentLevel = 1;
+    world.setTheme('day');
+    resetCamera();
+    lastTime = performance.now();
+    updateDevButtonVisibility();
+}
+
+function startGame(mode, devEnemy, tutList, startLevel) {
+    mode = mode || 'NORMAL'; tutList = tutList || []; startLevel = startLevel || 1;
+    sfx.unlock();
+    clearEntities();
+    stopAction();
+    score = 0;
+    Object.keys(keys).forEach(k => keys[k] = false);
+    invulnTimer = 0;
+    currentHealth = MAX_HEALTH;
+    currentLevel = startLevel;
+    levelCompleteTriggered = false;
+    updateHealthHUD();
+    hideMenus();
+    hudScore.style.display = 'none'; hudLevelInd.style.display = 'none'; tutorialProgressHUD.style.display = 'none'; hudHealth.style.display = 'none';
+    hudGameover.style.display = 'none';
+    corg = new Corg();
+    lastOpenLanes = window.isPortraitDevice ? [1, 2] : [0, 1, 2];
+    playMode = mode;
+    if (playMode === 'DEV') currentDevEnemy = devEnemy;
+    else if (playMode === 'TUTORIAL') { tutorialQueue = tutList; isAllTutorials = tutList.length > 1; currentTutType = null; tutPhase = 0; }
+    world.setTheme(playMode === 'NORMAL' ? levelCfg().theme : 'day');
+    if (startLevel === 1 || playMode !== 'NORMAL') {
+        bgm.currentTime = 0;
+        bgm.play().catch(() => {});
+    } else {
+        bgm.pause();
+    }
+    // camera swoops out from a close-up while the corgi walks in
+    camera.position.set(-300, -260, D * 0.55);
+    cam.curLook.set(-500, -330, 0);
+    resetCamera(); cam.speed = 1.6;
+    gameState = 'ZOOM_OUT';
+}
+
+function quickRestart() {
+    if (playMode === 'TUTORIAL') return;
+    clearEntities();
+    hudGameover.style.display = 'none';
+    hudCountdown.style.display = 'none';
+    corg = new Corg();
+    corg.x = 100;
+    score = 0;
+    levelCompleteTriggered = false;
+    currentHealth = MAX_HEALTH;
+    updateHealthHUD();
+    invulnTimer = 0;
+    lastOpenLanes = window.isPortraitDevice ? [1, 2] : [0, 1, 2];
+    gameState = 'PLAY';
+    lastTime = performance.now();
+    lastSpawn = lastTime;
+}
+
+// ------------------------------------------------------------------ cutscenes
+const level1Cutscene = [
+    { type: 'dialogue', speaker: 'AGENT BARKLEE', image: 'assets/agentBarklee.png', text: "Hmph. So you're the 'Super Corg' I've been hearing about. You can call me Agent Barklee, and you need to listen up before you get yourself clipped." },
+    { type: 'dialogue', speaker: 'AGENT BARKLEE', image: 'assets/agentBarklee.png', text: "You think you're the first one to notice something is rotten in the neighborhood? You've been running around snagging those ten pieces of mail trying to piece it together, but the top brass of the dog world has known the truth since pre-history. Humanity completely forgot, but we never did—" },
+    { type: 'action3d' },
+    { type: 'dialogue', speaker: 'AGENT BARKLEE', image: 'assets/agentBarklee.png', text: "Well, you know what they look like now. No time to celebrate, kid—it all started 5,000 years ago when the first scales infiltrated the Mesopotamian courier networks..." },
+    { type: 'dialogue', speaker: 'AGENT BARKLEE', image: 'assets/agentBarklee.png', text: "...They realized back then that whoever controls the distribution of written scrolls controls the flow of information itself. They traded their desert sands for bureaucratic marble, weaving themselves into the very fabric of human infrastructure. Humanity grew lazy, blind, and dependent on the system, completely forgetting the ancient cold-blooded threat right beneath their noses. But our ancestors—the first Pharaoh hounds, the imperial guardians—we watched them adapt from parchment to post offices." },
+    { type: 'dialogue', speaker: 'AGENT BARKLEE', image: 'assets/agentBarklee.png', text: "Now, they're using modern tracking data and logistics to map out every human stronghold, preparing for the final harvest. You sticking your furry nose into those ten envelopes tipped them off that someone was finally waking up." },
+    { type: 'dialogue', speaker: 'AGENT BARKLEE', image: 'assets/agentBarklee.png', text: "That little ambush was just a taste of what's coming, and my tennis-ball mortar team won't always be around to bail you out. If you want to shut down this conspiracy for good, your next stop is the main sorting facility downtown. I'll keep this channel open, but from here on out, every mailman you see is a potential predator. Barklee out." },
+];
+const level2Cutscene = [
+    { type: 'dialogue', speaker: 'AGENT BARKLEE', image: 'assets/agentBarklee.png', text: "Not bad, kid. That was a full-blown reptilian strike team, and you sent them crawling back under their rocks. Get some sleep—when the sun comes up, we push deeper into the suburbs." },
+];
+
+let activeCutscene = null, cutsceneIndex = 0, cutsceneNext = null;
+let action = null;
+const captionEl = $('cine-caption'), letterboxEl = $('letterbox'), staticEl = $('static-overlay'), flashEl = $('flash-overlay'), skipEl = $('skip-hint');
+
+const actionApi = {
+    scene: actors, corgModel, D,
+    spawnParticles: (x, y, z, cols, n, sp, chunky) => spawnParticlesWorld(x, y, z, cols, n, sp, chunky),
+    setCameraTarget: (p, l) => setCameraTarget(p, l, 2.2),
+    resetCamera,
+    shake: (a) => { cam.shake = Math.max(cam.shake, a); },
+    caption: (txt) => { captionEl.textContent = txt; captionEl.style.display = txt ? 'block' : 'none'; },
+    letterbox: (on) => { letterboxEl.classList.toggle('on', on); skipEl.style.display = on ? 'block' : 'none'; },
+    staticBurst: (ms) => { staticEl.style.backgroundImage = `url(${noiseTex()})`; staticEl.classList.add('on'); setTimeout(() => staticEl.classList.remove('on'), ms); },
+    flashScreen: () => { flashEl.classList.remove('on'); void flashEl.offsetWidth; flashEl.classList.add('on'); },
+};
+
+function startCodecSequence(script, onComplete) {
+    bgm.pause();
+    gameState = 'CUTSCENE';
+    activeCutscene = script;
+    cutsceneIndex = 0;
+    cutsceneNext = onComplete;
+    renderCodecFrame();
+}
+
+function renderCodecFrame() {
+    if (cutsceneIndex >= activeCutscene.length) {
+        codecMenu.style.display = 'none';
+        if (cutsceneNext) cutsceneNext();
+        return;
+    }
+    const frame = activeCutscene[cutsceneIndex];
+    if (frame.type === 'action3d') {
+        codecMenu.style.display = 'none';
+        clearEntities();
+        corg.hide();
+        hudScore.style.display = 'none'; hudHealth.style.display = 'none'; hudLevelInd.style.display = 'none';
+        action = new ActionScene(actionApi);
+        action.start(() => { action = null; corgModel.visible = false; cutsceneIndex++; renderCodecFrame(); });
+        if (params.has('cutt')) action.update(parseFloat(params.get('cutt')));
+        return;
+    }
+    codecMenu.style.display = 'flex';
+    $('codec-name').innerText = frame.speaker;
+    $('codec-name').style.color = '#679481';
+    $('codec-text').innerText = frame.text;
+    const img = $('codec-img');
+    img.className = 'codec-portrait';
+    img.src = frame.image;
+}
+
+function advanceCodec() {
+    if (gameState !== 'CUTSCENE') return;
+    if (action) { action.skip(); return; }
+    cutsceneIndex++;
+    renderCodecFrame();
+}
+function stopAction() {
+    if (action) { const a = action; action = null; a.onDone = null; a.skip(); }
+}
+codecMenu.addEventListener('click', advanceCodec);
+
+// ------------------------------------------------------------------ tutorials
+function startNextTutorial(isInitial) {
+    if (tutorialQueue.length === 0) {
+        initMenu();
+        if (!isAllTutorials) { startMenu.style.display = 'none'; tutorialMenu.style.display = 'flex'; }
+        return;
+    }
+    currentTutType = tutorialQueue.shift();
+    tutPhase = 0; tutProgress = 0;
+    if (!isInitial) { corg = new Corg(); corg.x = 100; }
+    clearEntities();
+    updateHealthHUD();
+    tutorialProgressHUD.style.display = 'none';
+    if (currentTutType === 'movement') showTutorialMsg('Collect all the mail to complete.');
+    else if (currentTutType === 'sploot') { tutGoal = 3; showTutorialMsg('Hold DOWN before landing on a drone to Sploot Bomb it! Destroy 3 drones.'); }
+    else if (currentTutType === 'control') { tutGoal = 3; showTutorialMsg('Land on a drone, then press DOWN to steer it to the ground. Destroy 3 drones.'); }
+    else if (currentTutType === 'health') { currentHealth = 1; updateHealthHUD(); showTutorialMsg('Collect bones to restore health. Each heart in the top right represents one health.'); }
+}
+function showTutorialMsg(msg) { gameState = 'TUTORIAL_TEXT'; tutorialMsgBox.innerHTML = msg; tutorialMsgBox.style.display = 'block'; }
+function dismissTutorialMsg() {
+    if (gameState !== 'TUTORIAL_TEXT') return;
+    tutorialMsgBox.style.display = 'none';
+    if (tutPhase === 'congrats') { startNextTutorial(false); return; }
+    gameState = 'PLAY';
+    lastTime = performance.now();
+    if (currentTutType === 'movement') {
+        if (tutPhase === 0) { icons.push(new Pickup('mail', window.isPortraitDevice ? 1 : 0, true, SCREEN_WIDTH - 200, SCREEN_HEIGHT / 2)); tutPhase = 1; }
+    } else if (currentTutType === 'sploot' || currentTutType === 'control') {
+        tutorialProgressHUD.style.display = 'block';
+        tutorialProgressHUD.innerText = tutProgress + '/' + tutGoal;
+        if (tutPhase === 0) { spawnTutorialDrone(); tutPhase = 1; }
+    } else if (currentTutType === 'health') {
+        if (tutPhase === 0) {
+            const minL = window.isPortraitDevice ? 1 : 0;
+            bones.push(new Pickup('bone', minL, true, 400 + Math.random() * 600, 200 + Math.random() * 400));
+            bones.push(new Pickup('bone', minL, true, 600 + Math.random() * 600, 200 + Math.random() * 400));
+            tutPhase = 1;
+        }
+    }
+}
+function spawnTutorialDrone() {
+    const laneOptions = window.isPortraitDevice ? [1, 2] : [0, 1, 2];
+    const lane = laneOptions[Math.floor(Math.random() * laneOptions.length)];
+    const basic = ['1a', '1b', '1c', '1d', '1e'];
+    const type = 'drone' + (Math.random() < 0.3 ? '3' : basic[Math.floor(Math.random() * basic.length)]);
+    obstacles.push(new Obstacle('drone', lane, false, false, type, true));
+}
+
+// ------------------------------------------------------------------ model viewer (dev)
+let viewer = null;
+function openViewer() {
+    clearEntities();
+    hideMenus();
+    corg.hide();
+    gameState = 'VIEWER';
+    viewer = { group: new THREE.Group(), items: [], yaw: 0, t: 0 };
+    actors.add(viewer.group);
+    const solo = params.get('solo');
+    if (solo) {
+        // close-up of a set of models, e.g. solo=walker or solo=corgi
+        const sets = {
+            corgi: [() => buildCorgi(), () => buildCorgi(), () => buildCorgi()],
+            drones: ['a', 'b', 'c', 'd', 'e', 3, 4].map(v => () => buildDrone(v)),
+            walkers: WALKERS.map((_, i) => () => buildWalker(i)),
+            bikers: BIKERS.map((_, i) => () => buildBiker(i)),
+            lizards: WALKERS.map((_, i) => () => buildWalker(i, i)),
+            lizardbikers: BIKERS.map((_, i) => () => buildBiker(i, i)),
+            pickups: [() => buildMail(), () => buildBone()],
+        };
+        const list = sets[solo] || sets.corgi;
+        const sp = solo === 'drones' ? 230 : solo === 'corgi' ? 420 : 300;
+        list.forEach((make, i) => {
+            const m = make();
+            const holder = new THREE.Group();
+            holder.add(m);
+            const isDrone = solo === 'drones';
+            holder.position.set((i - (list.length - 1) / 2) * sp, isDrone ? 150 : -150, 0);
+            if (solo === 'corgi') m.scale.setScalar(2.2);
+            if (solo === 'pickups') m.scale.setScalar(3);
+            viewer.group.add(holder);
+            viewer.items.push({ m, holder, kind: solo === 'corgi' ? 'corgi' : 'other', pose: solo === 'corgi' ? ['walk', 'jump', 'dive'][i] : null });
+        });
+        world.root.visible = false;
+        scene.background = new THREE.Color(0xE9DDBB);
+        viewerHud.style.display = 'block';
+        const zm = params.has('zoom') ? parseFloat(params.get('zoom')) : (solo === 'drones' ? 1.1 : 0.75);
+        const cx = params.has('cx') ? parseFloat(params.get('cx')) : 0, cy = params.has('cy') ? parseFloat(params.get('cy')) : -40;
+        setCameraTarget(new THREE.Vector3(cx, cy + 40, D * zm), new THREE.Vector3(cx, cy, 0));
+        camera.position.copy(cam.pos);
+        return;
+    }
+    const rows = [
+        [() => buildCorgi(), ...['a', 'b', 'c', 'd', 'e', 3, 4].map(v => () => buildDrone(v))],
+        WALKERS.map((_, i) => () => buildWalker(i)).concat([() => buildMail(), () => buildBone()]),
+        BIKERS.map((_, i) => () => buildBiker(i)),
+        WALKERS.map((_, i) => () => buildWalker(i, i)),
+        BIKERS.map((_, i) => () => buildBiker(i, i)),
+    ];
+    const rowY = [180, -40, -250, 240, 20];
+    rows.forEach((row, ri) => {
+        row.forEach((make, ci) => {
+            const m = make();
+            const spacing = ri === 0 ? 250 : 260;
+            const x = (ci - (row.length - 1) / 2) * spacing;
+            const holder = new THREE.Group();
+            holder.add(m);
+            const isDrone = ri === 0 && ci > 0;
+            const zz = ri >= 3 ? -900 : 0;
+            holder.position.set(x * (ri >= 3 ? 1.45 : 1), rowY[ri] + (isDrone ? 60 : 0) + (ri >= 3 ? 250 : 0), zz);
+            if (ri === 0 && ci === 0) m.scale.setScalar(1.3);
+            viewer.group.add(holder);
+            viewer.items.push({ m, holder, kind: ri === 0 && ci === 0 ? 'corgi' : 'other' });
+        });
+    });
+    world.root.visible = false;
+    scene.background = new THREE.Color(0xE9DDBB);
+    viewerHud.style.display = 'block';
+    setCameraTarget(new THREE.Vector3(0, 0, D * 1.15), new THREE.Vector3(0, 0, 0));
+}
+function closeViewer() {
+    if (!viewer) return;
+    actors.remove(viewer.group);
+    disposeModel(viewer.group);
+    viewer = null;
+    world.root.visible = true;
+    world.theme = world.theme === 'day' ? 'x' : world.theme;
+    world.setTheme('day');
+    viewerHud.style.display = 'none';
+}
+const CORG_POSES = ['walk', 'stand', 'jump', 'dive', 'dash'];
+function updateViewer(dtSec) {
+    viewer.t += dtSec;
+    const pose = CORG_POSES[Math.floor(viewer.t / 2) % CORG_POSES.length];
+    $('viewer-pose').textContent = 'Corgi pose: ' + pose.toUpperCase();
+    for (const it of viewer.items) {
+        it.holder.rotation.y = viewer.yaw + (params.has('yaw') ? parseFloat(params.get('yaw')) : (it.kind === 'corgi' ? -0.3 : 0.5));
+        it.m.userData.update(dtSec, it.kind === 'corgi' ? (it.pose || pose) : undefined);
+    }
+}
+
+// ------------------------------------------------------------------ UI wiring
+function updateDevButtonVisibility() {
+    $('dev-start-btn').style.display = (account.isDev || params.has('dev')) ? 'block' : 'none';
+}
+function updateLevelSelectUI() {
+    const grid = $('level-grid');
+    grid.innerHTML = '';
+    for (let i = 1; i <= TOTAL_LEVELS; i++) {
+        const btn = document.createElement('button');
+        btn.className = 'ui-box menu-btn';
+        if (i <= account.maxLevelBeaten + 1) { btn.innerText = `LEVEL ${i}`; btn.onclick = () => startGame('NORMAL', null, [], i); }
+        else { btn.innerText = 'LOCKED'; btn.style.opacity = '0.5'; btn.style.pointerEvents = 'none'; }
+        grid.appendChild(btn);
+    }
+}
+onAccountChange((acc) => {
+    const loginBtn = $('login-btn');
+    if (acc.user && !acc.user.isAnonymous) { loginBtn.innerText = 'LOGOUT GOOGLE'; loginBtn.style.background = '#ACBA8A'; loginBtn.style.color = '#8D4645'; }
+    else { loginBtn.innerText = 'CONNECT GOOGLE'; loginBtn.style.background = '#E4A082'; loginBtn.style.color = '#BA5851'; }
+    updateDevButtonVisibility();
+    updateLevelSelectUI();
+});
+
+const addBtnListener = (id, fn) => {
+    const btn = $(id);
+    if (!btn) return;
+    btn.addEventListener('click', fn);
+    btn.addEventListener('touchstart', (e) => { e.preventDefault(); fn(); }, { passive: false });
+};
+addBtnListener('start-btn', () => startGame('NORMAL', null, [], 1));
+addBtnListener('level-select-btn', () => { startMenu.style.display = 'none'; levelMenu.style.display = 'flex'; updateLevelSelectUI(); });
+addBtnListener('level-back-btn', () => { levelMenu.style.display = 'none'; startMenu.style.display = 'flex'; });
+addBtnListener('login-btn', toggleLogin);
+addBtnListener('dev-start-btn', () => { startMenu.style.display = 'none'; devMenu.style.display = 'flex'; previousMenuState = 'MENU'; });
+addBtnListener('dev-back-btn', () => { devMenu.style.display = 'none'; if (previousMenuState === 'PAUSE') pauseMenu.style.display = 'flex'; else startMenu.style.display = 'flex'; });
+addBtnListener('test-cutscene-btn', () => {
+    devMenu.style.display = 'none';
+    startCodecSequence(level1Cutscene, () => { initMenu(); startMenu.style.display = 'none'; devMenu.style.display = 'flex'; });
+});
+addBtnListener('viewer-btn', openViewer);
+addBtnListener('viewer-back-btn', () => { initMenu(); startMenu.style.display = 'none'; devMenu.style.display = 'flex'; });
+document.querySelectorAll('.dev-enemy-btn').forEach(btn => {
+    const fn = () => startGame('DEV', btn.getAttribute('data-enemy'));
+    btn.addEventListener('click', fn);
+    btn.addEventListener('touchstart', (e) => { e.preventDefault(); fn(); }, { passive: false });
+});
+addBtnListener('tut-start-btn', () => { startMenu.style.display = 'none'; tutorialMenu.style.display = 'flex'; previousMenuState = 'MENU'; });
+addBtnListener('tut-back-btn', () => { tutorialMenu.style.display = 'none'; if (previousMenuState === 'PAUSE') pauseMenu.style.display = 'flex'; else startMenu.style.display = 'flex'; });
+document.querySelectorAll('.tut-btn').forEach(btn => {
+    const fn = () => { const t = btn.getAttribute('data-tut'); startGame('TUTORIAL', null, t === 'all' ? ['movement', 'sploot', 'control', 'health'] : [t]); };
+    btn.addEventListener('click', fn);
+    btn.addEventListener('touchstart', (e) => { e.preventDefault(); fn(); }, { passive: false });
+});
+addBtnListener('score-btn', () => { startMenu.style.display = 'none'; scoreMenu.style.display = 'flex'; $('score-title').innerText = 'HIGH SCORE: ' + topScore; gameState = 'SCORE_MENU'; });
+addBtnListener('back-btn', () => { scoreMenu.style.display = 'none'; startMenu.style.display = 'flex'; gameState = 'MENU'; });
+addBtnListener('controls-start-btn', () => { previousMenuState = 'MENU'; startMenu.style.display = 'none'; controlsMenu.style.display = 'flex'; gameState = 'CONTROLS'; });
+addBtnListener('controls-pause-btn', () => { previousMenuState = 'PAUSE'; pauseMenu.style.display = 'none'; controlsMenu.style.display = 'flex'; gameState = 'CONTROLS'; });
+addBtnListener('controls-back-btn', () => { controlsMenu.style.display = 'none'; if (previousMenuState === 'PAUSE') { pauseMenu.style.display = 'flex'; gameState = 'PAUSE'; } else { startMenu.style.display = 'flex'; gameState = 'MENU'; } });
+addBtnListener('resume-btn', () => { pauseMenu.style.display = 'none'; gameState = 'PLAY'; lastTime = performance.now(); });
+addBtnListener('objective-btn', () => {
+    pauseMenu.style.display = 'none'; objectiveMenu.style.display = 'flex';
+    $('objective-text').innerText = playMode === 'NORMAL'
+        ? (levelCfg().lizards ? 'SURVIVE THE LIZARD ATTACK — ' : '') + 'COLLECT ' + (levelGoals[currentLevel] || 999) + ' PIECES OF MAIL'
+        : 'SURVIVE AND PRACTICE';
+    gameState = 'OBJECTIVE';
+});
+addBtnListener('objective-back-btn', () => { objectiveMenu.style.display = 'none'; pauseMenu.style.display = 'flex'; gameState = 'PAUSE'; });
+addBtnListener('quit-btn', initMenu);
+addBtnListener('main-menu-btn', initMenu);
+addBtnListener('quick-restart-btn', quickRestart);
+
+// ------------------------------------------------------------------ input
+function getGameTouch(t) {
+    if (window.innerHeight > window.innerWidth) return { x: t.clientY, y: window.innerWidth - t.clientX };
+    return { x: t.clientX, y: t.clientY };
+}
+let leftTouch = { active: false }, rightTouch = { active: false };
+const TAP_THRESHOLD = 30, TIME_THRESHOLD = 300;
+window.addEventListener('touchstart', (e) => {
+    if (e.target.closest('.menu-btn') || e.target.closest('#codec-menu')) return;
+    sfx.unlock();
+    if (gameState === 'TUTORIAL_TEXT') { e.preventDefault(); dismissTutorialMsg(); return; }
+    if (gameState === 'CUTSCENE') { e.preventDefault(); advanceCodec(); return; }
+    const gameW = window.innerHeight > window.innerWidth ? window.innerHeight : window.innerWidth;
+    Array.from(e.changedTouches).forEach(t => {
+        const pos = getGameTouch(t);
+        if (pos.x < gameW / 2) leftTouch = { active: true, id: t.identifier, startX: pos.x, startY: pos.y, currentX: pos.x, currentY: pos.y };
+        else rightTouch = { active: true, id: t.identifier, startX: pos.x, startY: pos.y, currentY: pos.y, startTime: performance.now(), moved: false };
+    });
+}, { passive: false });
+window.addEventListener('touchmove', (e) => {
+    if (gameState === 'PLAY') e.preventDefault();
+    Array.from(e.changedTouches).forEach(t => {
+        const pos = getGameTouch(t);
+        if (leftTouch.active && t.identifier === leftTouch.id) {
+            const dx = pos.x - leftTouch.startX, dy = pos.y - leftTouch.startY;
+            keys.left = dx < -TAP_THRESHOLD; keys.right = dx > TAP_THRESHOLD; keys.down = dy > TAP_THRESHOLD;
+        }
+        if (rightTouch.active && t.identifier === rightTouch.id) {
+            const dy = pos.y - rightTouch.startY;
+            if (Math.abs(dy) > TAP_THRESHOLD) {
+                rightTouch.moved = true;
+                if (dy < -TAP_THRESHOLD && gameState === 'PLAY') { keys.shift = true; setTimeout(() => { keys.shift = false; }, 100); rightTouch.active = false; }
+            }
+        }
+        if (gameState === 'VIEWER' && viewer) viewer.yaw += (pos.x - (viewer.lastX || pos.x)) * 0.01, viewer.lastX = pos.x;
+    });
+}, { passive: false });
+const handleTouchEnd = (e) => {
+    Array.from(e.changedTouches).forEach(t => {
+        if (leftTouch.active && t.identifier === leftTouch.id) { leftTouch.active = false; keys.left = keys.right = keys.down = false; }
+        if (rightTouch.active && t.identifier === rightTouch.id) {
+            const duration = performance.now() - rightTouch.startTime;
+            if (!rightTouch.moved && duration < TIME_THRESHOLD) {
+                if (gameState === 'PLAY') corg.flap();
+                else if (gameState === 'GAMEOVER' && playMode !== 'TUTORIAL') quickRestart();
+            }
+            rightTouch.active = false;
+        }
+    });
+    if (viewer) viewer.lastX = null;
+};
+window.addEventListener('touchend', handleTouchEnd);
+window.addEventListener('touchcancel', handleTouchEnd);
+
+window.addEventListener('keydown', (e) => {
+    sfx.unlock();
+    if (gameState === 'TUTORIAL_TEXT') { dismissTutorialMsg(); return; }
+    if (gameState === 'CUTSCENE') { if (!e.repeat) advanceCodec(); return; }
+    if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = true;
+    if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = true;
+    if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.down = true;
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') keys.shift = true;
+    if (e.code === 'KeyW' || e.code === 'Space' || e.code === 'ArrowUp') {
+        if (e.repeat) return;
+        if (gameState === 'PLAY') corg.flap();
+        else if (gameState === 'GAMEOVER' && playMode !== 'TUTORIAL') quickRestart();
+        else if (gameState === 'MENU') startGame('NORMAL', null, [], 1);
+    }
+    if (e.code === 'Escape') {
+        if (gameState === 'PLAY') { gameState = 'PAUSE'; pauseMenu.style.display = 'flex'; }
+        else if (gameState === 'PAUSE') { gameState = 'PLAY'; pauseMenu.style.display = 'none'; lastTime = performance.now(); }
+        else if (gameState === 'GAMEOVER') initMenu();
+        else if (gameState === 'VIEWER') $('viewer-back-btn').click();
+        else if (gameState === 'CONTROLS') $('controls-back-btn').click();
+        else if (gameState === 'OBJECTIVE') $('objective-back-btn').click();
+        else if (gameState === 'SCORE_MENU') $('back-btn').click();
+        else if (devMenu.style.display === 'flex') $('dev-back-btn').click();
+        else if (tutorialMenu.style.display === 'flex') $('tut-back-btn').click();
+        else if (levelMenu.style.display === 'flex') $('level-back-btn').click();
+    }
+});
+window.addEventListener('keyup', (e) => {
+    if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = false;
+    if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = false;
+    if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.down = false;
+    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') keys.shift = false;
+});
+window.addEventListener('mousedown', (e) => {
+    if (e.target.closest('.menu-btn') || e.target.closest('#codec-menu')) return;
+    sfx.unlock();
+    if (gameState === 'VIEWER' && viewer) { viewer.drag = e.clientX; return; }
+    if (gameState === 'TUTORIAL_TEXT') { dismissTutorialMsg(); return; }
+    if (gameState === 'CUTSCENE') { advanceCodec(); return; }
+    if (gameState === 'PLAY') corg.flap();
+    else if (gameState === 'GAMEOVER' && playMode !== 'TUTORIAL') quickRestart();
+});
+window.addEventListener('mousemove', (e) => { if (viewer && viewer.drag != null) { viewer.yaw += (e.clientX - viewer.drag) * 0.01; viewer.drag = e.clientX; } });
+window.addEventListener('mouseup', () => { if (viewer) viewer.drag = null; });
+
+// ------------------------------------------------------------------ main loop
+let lastTime = 0, frameCount = 0;
+// test autopilot (?bot=1): hops between lanes and grabs mail
+const bot = params.has('bot');
+function runBot() {
+    if (gameState === 'CUTSCENE' && !action && frameCount % 30 === 0) { advanceCodec(); return; }
+    if (gameState !== 'PLAY' || !corg) return;
+    if (params.has('win') && playMode === 'NORMAL' && currentLevel === 1) score = levelGoals[1];
+    keys.down = false;
+    if (frameCount % 38 === 0 && corg.y > 250) corg.flap();
+    const m = icons[0];
+    keys.right = !!m && m.x > corg.x + 40;
+    keys.left = !!m && m.x < corg.x - 40;
+}
+const dbgEl = params.has('debug') ? Object.assign(document.body.appendChild(document.createElement('div')), { style: 'position:fixed;top:4px;left:4px;z-index:999;background:#000a;color:#0f0;font:14px monospace;padding:4px' }) : null;
+function spawnWave(t) {
+    lastSpawn = t;
+    const minLane = window.isPortraitDevice ? 1 : 0;
+    const droneLaneCount = 3 - minLane;
+    const numOpenLanes = Math.random() < 1 / 30 ? 1 : Math.min(Math.floor(Math.random() * (droneLaneCount - 1)) + 2, droneLaneCount);
+    const guaranteedOpen = Math.max(minLane, Math.min(2, lastOpenLanes[Math.floor(Math.random() * lastOpenLanes.length)] + Math.floor(Math.random() * 3) - 1));
+    const openLanes = new Set([guaranteedOpen]);
+    while (openLanes.size < numOpenLanes) openLanes.add(Math.floor(Math.random() * (3 - minLane)) + minLane);
+    lastOpenLanes = Array.from(openLanes).filter(l => l <= 2);
+    const allLanes = window.isPortraitDevice ? [1, 2, 3] : [0, 1, 2, 3];
+    let avail = allLanes.filter(l => !openLanes.has(l));
+    const canSpawnBike = score >= 8 || currentLevel > 1;
+    const canSpawnBigDrone = score >= 3 || currentLevel > 1;
+    if (avail.includes(3)) {
+        if (canSpawnBike && Math.random() < 0.20) obstacles.push(new Obstacle('bike'));
+        else obstacles.push(new Obstacle('mailman'));
+        avail = avail.filter(l => l !== 3);
+    }
+    if (canSpawnBigDrone && Math.random() < 0.25) {
+        for (let i = minLane; i <= 1; i++) {
+            if (avail.includes(i) && avail.includes(i + 1)) {
+                obstacles.push(new Obstacle('drone', i, true, canSpawnBike && Math.random() < 0.5));
+                avail = avail.filter(l => l !== i && l !== i + 1);
+                break;
+            }
+        }
+    }
+    avail.forEach(lane => obstacles.push(new Obstacle('drone', lane)));
+    if (Math.random() < 0.35) {
+        const targetLane = lastOpenLanes[Math.floor(Math.random() * lastOpenLanes.length)];
+        if (Math.random() < 0.15) bones.push(new Pickup('bone', targetLane));
+        else icons.push(new Pickup('mail', targetLane));
+    }
+}
+
+function cullEntities() {
+    icons = icons.filter(m => { if (m.collected || m.x <= -m.w) { m.remove(); return false; } return true; });
+    bones = bones.filter(b => { if (b.collected || b.x <= -b.w) { b.remove(); return false; } return true; });
+    obstacles = obstacles.filter(o => {
+        if (o.markedForDeletion) { o.remove(); return false; }
+        if (o.movingRight && o.x < SCREEN_WIDTH + 100) return true;
+        if (!o.movingRight && o.x > -o.w - 100) return true;
+        o.remove(); return false;
+    });
+}
+
+// ------------------------------------------------------------------ attract mode
+// Behind the main menu an autopilot corgi plays level 1: dodging, chasing mail,
+// riding drones and sometimes sploot-bombing them. It can't be hurt and is muted.
+function demoAI(t) {
+    const c = corg;
+    keys.left = keys.right = keys.down = keys.shift = false;
+    const cx = c.x + c.w / 2, cy = c.y + c.h / 2;
+    let ty = SCREEN_HEIGHT * 0.42, tx = SCREEN_WIDTH * 0.3;
+    const m = icons.filter(i => !i.collected && i.x + i.w > c.x).sort((a, b) => a.x - b.x)[0];
+    if (m) { ty = m.y + m.h / 2; tx = Math.min(m.x - 20, SCREEN_WIDTH * 0.62); }
+    for (const o of obstacles) {
+        if (o.isFalling || o === c.ridingDrone) continue;
+        const r = o.getRect();
+        const dx = r.x - (c.x + c.w);
+        if (dx > -r.w && dx < 240 && cy > r.y - 50 && cy < r.y + r.h + 50) {
+            if (o.type !== 'drone') ty = Math.min(ty, r.y - 130);
+            else ty = cy < r.y + r.h / 2 ? r.y - 80 : r.y + r.h + 90;
+        }
+    }
+    if (c.ridingDrone) {
+        if (Math.abs(ty - cy) > 140 || (m && m.x < c.x) || c.x < 40) c.flap();
+    } else if (cy > ty + 15 && c.velocity > -1) c.flap();
+    if (tx > c.x + 30) keys.right = true; else if (tx < c.x - 30) keys.left = true;
+    if (!c.ridingDrone && c.velocity > 0 && Math.floor(t / 5000) % 2 === 0) {
+        for (const o of obstacles) {
+            if (o.type !== 'drone' || o.isFalling) continue;
+            const r = o.getRect();
+            if (cx > r.x && cx < r.x + r.w && r.y > c.y && r.y - (c.y + c.h) < 90) keys.down = true;
+        }
+    }
+}
+let demoReset = 0;
+function demoStep(t, frameTime, dtSec) {
+    const saved = gameState;
+    gameState = 'PLAY';
+    sfx.muted = true;
+    currentLevel = 1; playMode = 'NORMAL';
+    if (corg.x < 0) corg.x = 100;
+    demoAI(t);
+    corg.update(frameTime);
+    invulnTimer = 0;
+    if (t - lastSpawn > currentObsFreq * 1.15) spawnWave(t);
+    obstacles.forEach(o => {
+        o.update(obstacles, frameTime);
+        if (o.markedForDeletion) return;
+        const cRect = corg.getRect(), oRect = o.getRect();
+        if (o.type === 'drone' && !o.isFalling && colliderect(cRect, oRect)) {
+            const isLanding = corg.velocity > 0 && (cRect.y + cRect.h * 0.5) < (oRect.y + oRect.h * 0.5);
+            if (isLanding && !corg.isDashing) {
+                if (keys.down) {
+                    o.isFalling = true; o.fallReason = 'sploot';
+                    o.fallVy = (SCREEN_HEIGHT - o.y) / ((SCREEN_WIDTH / 4) / currentObsSpeed);
+                    o.rotationSpeed = 0.05;
+                    spawnParticles(o.x + o.w / 2, o.y, ['#8D4645', '#BA5851', '#C97062'], 30);
+                    corg.velocity = FLAP_STRENGTH * 0.7;
+                } else { corg.ridingDrone = o; corg.velocity = 0; }
+            }
+        }
+    });
+    icons.forEach(m => { m.update(); if (!m.collected && colliderect(corg.getRect(), m.getRect())) { m.collected = true; score++; spawnParticles(m.x + m.w / 2, m.y + m.h / 2, ['#F6E3AA', '#DA6A5C', '#FFFFFF'], 14); } });
+    bones.forEach(b => { b.update(); if (!b.collected && colliderect(corg.getRect(), b.getRect())) b.collected = true; });
+    cullEntities();
+    if (score > 25 && ++demoReset) score = 0; // keep the demo at early-level pacing
+    const dm = Math.min(score, 25) / 25;
+    currentObsSpeed = BASE_OBSTACLE_SPEED + dm * 3 + 0.5;
+    currentObsFreq = BASE_OBSTACLE_FREQUENCY - dm * 400;
+    corg.draw(dtSec);
+    obstacles.forEach(o => o.draw(dtSec));
+    icons.forEach(m => m.draw(dtSec));
+    bones.forEach(b => b.draw(dtSec));
+    keys.left = keys.right = keys.down = keys.shift = false;
+    sfx.muted = false;
+    if (gameState === 'PLAY') gameState = saved;
+}
+
+function onLevelComplete() {
+    levelCompleteTriggered = true;
+    saveProgress(currentLevel);
+    const nextLevel = currentLevel + 1;
+    if (currentLevel === 1) startCodecSequence(level1Cutscene, () => startGame('NORMAL', null, [], nextLevel));
+    else if (currentLevel === 2) startCodecSequence(level2Cutscene, () => startGame('NORMAL', null, [], nextLevel));
+    else if (currentLevel < TOTAL_LEVELS) startCodecSequence([{ type: 'dialogue', speaker: 'AGENT BARKLEE', image: 'assets/agentBarklee.png', text: "Excellent! Sector cleared. Let's move deeper into the suburbs for Level " + nextLevel + '!' }], () => startGame('NORMAL', null, [], nextLevel));
+    else startCodecSequence([{ type: 'dialogue', speaker: 'AGENT BARKLEE', image: 'assets/agentBarklee.png', text: 'YOU DID IT! The mail has been delivered and the neighborhood is safe. YOU ARE THE GOODEST DOG!' }], initMenu);
+}
+
+function hurtCorg(knock) {
+    currentHealth--;
+    updateHealthHUD();
+    sfx.hurt();
+    spawnParticles(corg.x + corg.w / 2, corg.y + corg.h / 2, ['#F7E3A9', '#679481', '#DA6A5C', '#8D4645'], 30);
+    cam.shake = 10;
+    if (currentHealth <= 0) gameState = 'GAMEOVER';
+    else { invulnTimer = 2000; corg.velocity = knock; }
+}
+
+function updateCamera(dtSec) {
+    const k = 1 - Math.exp(-cam.speed * dtSec);
+    camera.position.lerp(cam.pos, k);
+    cam.curLook.lerp(cam.look, k);
+    if (camera.position.distanceTo(cam.pos) < 0.5) camera.position.copy(cam.pos);
+    camera.lookAt(cam.curLook);
+    if (cam.shake > 0.2) {
+        camera.position.x += (Math.random() - 0.5) * cam.shake;
+        camera.position.y += (Math.random() - 0.5) * cam.shake;
+        cam.shake *= Math.exp(-8 * dtSec);
+    } else cam.shake = 0;
+}
+
+function loop(t) {
+    frame(t, true);
+}
+let simulating = false;
+function frame(t, render) {
+    try {
+        if (!Number.isFinite(lastTime)) lastTime = t;
+        let frameTime = Math.max(0, Math.min(t - lastTime, 100));
+        if (!Number.isFinite(frameTime)) frameTime = 16.67;
+        lastTime = t;
+        const dtSec = frameTime / 1000;
+        const paused = gameState === 'PAUSE' || gameState === 'CONTROLS' || gameState === 'OBJECTIVE' || gameState === 'TUTORIAL_TEXT';
+        if (paused) { if (render) { renderer.render(scene, camera); requestAnimationFrame(loop); } return; }
+        dt = Math.min(frameTime / 16.67, 2);
+
+        if (gameState === 'PLAY' || gameState === 'GAMEOVER') {
+            if (playMode === 'NORMAL') {
+                hudScore.style.display = 'block';
+                hudScore.innerText = 'SCORE: ' + score + '/' + (levelGoals[currentLevel] || '∞');
+                hudLevelInd.style.display = 'block';
+                hudLevelInd.innerText = 'LVL ' + currentLevel + (levelCfg().lizards ? ' · LIZARD ATTACK' : '');
+            } else hudLevelInd.style.display = 'none';
+            hudHealth.style.display = 'flex';
+        } else {
+            hudScore.style.display = 'none'; hudHealth.style.display = 'none'; hudLevelInd.style.display = 'none';
+        }
+
+        if (gameState !== 'CUTSCENE' && gameState !== 'VIEWER') world.update(BACKGROUND_SCROLL_SPEED * 1.15, dt, dtSec);
+        else if (action) world.update(0, dt, dtSec);
+
+        if (gameState === 'PLAY' && playMode === 'NORMAL') {
+            const dm = Math.min(score, 25) / 25;
+            currentObsSpeed = BASE_OBSTACLE_SPEED + dm * 5.0 + currentLevel * 0.5;
+            currentObsFreq = BASE_OBSTACLE_FREQUENCY - dm * 600 - currentLevel * 50;
+        } else currentObsSpeed = BASE_OBSTACLE_SPEED;
+
+        if (gameState === 'WALK_IN' && playMode === 'NORMAL') {
+            if (t - lastSpawn > BASE_OBSTACLE_FREQUENCY * 2.5) {
+                lastSpawn = t;
+                const minL = window.isPortraitDevice ? 1 : 0;
+                obstacles.push(new Obstacle('drone', Math.floor(Math.random() * (3 - minL)) + minL));
+            }
+        }
+        if (gameState === 'MENU' || gameState === 'SCORE_MENU') {
+            demoStep(t, frameTime, dtSec);
+        } else if (gameState === 'ZOOM_OUT') {
+            obstacles.forEach(o => { o.update(obstacles, frameTime); o.draw(dtSec); });
+            cullEntities();
+            gameState = 'WALK_IN';
+        } else if (gameState === 'WALK_IN') {
+            obstacles.forEach(o => { o.update(obstacles, frameTime); o.draw(dtSec); });
+            cullEntities();
+            corg.x += 4 * dt;
+            corg.update(frameTime);
+            corg.draw(dtSec);
+            if (corg.x >= 100) {
+                corg.x = 100;
+                if (playMode === 'NORMAL') { gameState = 'COUNTDOWN'; countdownTimer = params.has('nocount') ? 0 : 3000; }
+                else {
+                    if (playMode === 'TUTORIAL' && !currentTutType) startNextTutorial(true);
+                    else gameState = 'PLAY';
+                    lastSpawn = t;
+                }
+            }
+        } else if (gameState === 'COUNTDOWN') {
+            countdownTimer -= frameTime;
+            corg.update(frameTime);
+            corg.draw(dtSec);
+            obstacles.forEach(o => { o.update(obstacles, frameTime); o.draw(dtSec); });
+            cullEntities();
+            const n = Math.ceil(countdownTimer / 1000);
+            if (n > 0) { hudCountdown.style.display = 'block'; hudCountdown.innerText = String(n); }
+            else { hudCountdown.style.display = 'none'; gameState = 'PLAY'; lastSpawn = t; }
+        } else if (gameState === 'CUTSCENE') {
+            if (action) action.update(dtSec);
+            else { corg.update(frameTime); corg.draw(dtSec); }
+            obstacles.forEach(o => o.draw(dtSec));
+            icons.forEach(m => m.draw(dtSec));
+            bones.forEach(b => b.draw(dtSec));
+        } else if (gameState === 'VIEWER') {
+            updateViewer(dtSec);
+        } else if (gameState === 'PLAY') {
+            corg.update(frameTime);
+            if (playMode === 'NORMAL') {
+                const goal = levelGoals[currentLevel] || 999;
+                if (score >= goal && !levelCompleteTriggered) onLevelComplete();
+                if (gameState === 'PLAY' && t - lastSpawn > currentObsFreq && !levelCompleteTriggered) spawnWave(t);
+            } else if (playMode === 'DEV') {
+                if (obstacles.length === 0 && t - lastSpawn > 500) {
+                    lastSpawn = t;
+                    const minL = window.isPortraitDevice ? 1 : 0;
+                    obstacles.push(new Obstacle('any', Math.floor(Math.random() * (3 - minL)) + minL, currentDevEnemy === 'drone4', false, currentDevEnemy));
+                }
+            }
+            if (playMode === 'TUTORIAL') {
+                if (currentTutType === 'movement') {
+                    if (tutPhase === 1 && icons.length === 0) {
+                        const minL = window.isPortraitDevice ? 1 : 0;
+                        [300, 800, 1300].forEach(x => icons.push(new Pickup('mail', minL, true, x, window.isPortraitDevice ? 300 : 200)));
+                        tutPhase = 2;
+                    } else if (tutPhase === 2 && icons.length === 0) { tutPhase = 'congrats'; showTutorialMsg('Congrats!'); }
+                } else if (currentTutType === 'sploot' || currentTutType === 'control') {
+                    if (tutProgress >= tutGoal && tutPhase !== 'congrats') {
+                        tutPhase = 'congrats';
+                        tutorialProgressHUD.style.display = 'none';
+                        obstacles.forEach(o => o.remove()); obstacles = [];
+                        showTutorialMsg('Congrats!');
+                    } else if (tutPhase === 1 && obstacles.length === 0) spawnTutorialDrone();
+                } else if (currentTutType === 'health') {
+                    if (currentHealth >= MAX_HEALTH && tutPhase !== 'congrats') { tutPhase = 'congrats'; showTutorialMsg('Congrats!'); }
+                }
+            }
+
+            if (gameState === 'PLAY') {
+                obstacles.forEach(o => {
+                    o.update(obstacles, frameTime);
+                    if (o.markedForDeletion || gameState !== 'PLAY') return;
+                    const cRect = corg.getRect(), oRect = o.getRect();
+                    if (colliderect(cRect, oRect)) {
+                        if (o.type === 'drone' && !o.isFalling) {
+                            const isLanding = corg.velocity > 0 && (cRect.y + cRect.h * 0.5) < (oRect.y + oRect.h * 0.5);
+                            if (isLanding && !corg.isDashing) {
+                                if (keys.down) {
+                                    o.isFalling = true; o.fallReason = 'sploot';
+                                    o.fallVy = (SCREEN_HEIGHT - o.y) / ((SCREEN_WIDTH / 4) / currentObsSpeed);
+                                    o.rotationSpeed = 0.05;
+                                    spawnParticles(o.x + o.w / 2, o.y, ['#8D4645', '#BA5851', '#C97062'], 30);
+                                    sfx.sploot();
+                                    cam.shake = 6;
+                                    invulnTimer = 500; corg.velocity = FLAP_STRENGTH * 0.7;
+                                } else { corg.ridingDrone = o; corg.velocity = 0; }
+                            } else if (corg.ridingDrone !== o && invulnTimer <= 0 && !corg.isDashing) hurtCorg(-5);
+                        } else if ((o.type === 'mailman' || o.type === 'bike') && invulnTimer <= 0 && !corg.isDashing) hurtCorg(-8);
+                    }
+                    if (playMode === 'TUTORIAL' && o.isFalling && !o.counted) {
+                        if ((currentTutType === 'sploot' && o.fallReason === 'sploot') || (currentTutType === 'control' && o.fallReason === 'guided')) {
+                            tutProgress++; o.counted = true;
+                            tutorialProgressHUD.innerText = tutProgress + '/' + tutGoal;
+                        }
+                    }
+                });
+                icons.forEach(m => {
+                    m.update();
+                    if (!m.collected && colliderect(corg.getRect(), m.getRect())) {
+                        m.collected = true; score++; topScore = Math.max(score, topScore);
+                        sfx.collect();
+                        spawnParticles(m.x + m.w / 2, m.y + m.h / 2, ['#F6E3AA', '#DA6A5C', '#FFFFFF'], 14);
+                    }
+                });
+                bones.forEach(b => {
+                    b.update();
+                    if (!b.collected && colliderect(corg.getRect(), b.getRect())) {
+                        b.collected = true;
+                        sfx.bone();
+                        if (currentHealth < MAX_HEALTH) { currentHealth++; updateHealthHUD(); }
+                    }
+                });
+                cullEntities();
+            }
+            if (gameState === 'PLAY' || gameState === 'GAMEOVER') {
+                corg.draw(dtSec);
+                obstacles.forEach(o => o.draw(dtSec));
+                icons.forEach(m => m.draw(dtSec));
+                bones.forEach(b => b.draw(dtSec));
+            } else if (gameState === 'CUTSCENE') {
+                corg.draw(dtSec);
+            }
+        } else if (gameState === 'GAMEOVER') {
+            obstacles.forEach(o => { o.update(obstacles, frameTime); o.draw(dtSec); });
+            icons.forEach(m => { m.update(); m.draw(dtSec); });
+            bones.forEach(b => { b.update(); b.draw(dtSec); });
+            cullEntities();
+            corg.hide();
+            if (playMode === 'NORMAL' || playMode === 'DEV') {
+                hudGameover.style.display = 'flex';
+                $('go-score').innerText = 'TOP SCORE: ' + topScore;
+            } else if (playMode === 'TUTORIAL') {
+                tutorialQueue.unshift(currentTutType);
+                startNextTutorial(false);
+            }
+        }
+
+        if (gameState !== 'VIEWER') updateParticles();
+        updateCamera(dtSec);
+        if (dbgEl) dbgEl.textContent = `${gameState} L${currentLevel} obs:${obstacles.length} mail:${icons.length} score:${score} hp:${currentHealth} frames:${++frameCount}`;
+        if (bot) runBot();
+        if (render) { renderer.render(scene, camera); requestAnimationFrame(loop); }
+    } catch (error) {
+        console.error(error);
+        const box = $('crash-box');
+        box.style.display = 'block';
+        box.textContent = 'CRASH DETECTED! Please share this with Unca G:\n' + error.message + '\n' + (error.stack || '').split('\n').slice(0, 8).join('\n');
+    }
+}
+
+// ------------------------------------------------------------------ boot
+async function boot() {
+    initFirebase();
+    resize();
+    initMenu();
+    await world.load();
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    $('loading').style.display = 'none';
+    // debug / testing hooks
+    if (params.has('nofog')) scene.fog = null;
+    if (params.has('viewer')) openViewer();
+    else if (params.has('play')) {
+        const lvl = parseInt(params.get('play'), 10) || 1;
+        startGame('NORMAL', null, [], lvl);
+    } else if (params.has('cut')) {
+        hideMenus();
+        startCodecSequence(level1Cutscene, initMenu);
+        const skip = parseInt(params.get('cut'), 10) || 0;
+        for (let i = 0; i < skip; i++) advanceCodec();
+    } else if (params.has('tut')) startGame('TUTORIAL', null, [params.get('tut')]);
+    else if (params.has('devenemy')) startGame('DEV', params.get('devenemy'));
+    if (params.has('sim')) {
+        let ft = performance.now();
+        lastTime = ft;
+        const n = parseInt(params.get('sim'), 10) || 0;
+        for (let i = 0; i < n; i++) { ft += 16.67; frame(ft, false); }
+        if (params.has('setscore')) score = parseInt(params.get('setscore'), 10);
+    }
+    window.__corg = { startGame, openViewer, get state() { return gameState; }, keys, get corg() { return corg; }, setScore: (s) => { score = s; } };
+    if (!params.has('sim')) lastTime = performance.now();
+    requestAnimationFrame(loop);
+}
+boot();
