@@ -13,7 +13,7 @@ const firebaseConfig = {
 const DEV_EMAIL = 'jeremygobrecht@gmail.com';
 
 let auth = null, db = null, provider = null;
-export const account = { user: null, isDev: false, maxLevelBeaten: 0 };
+export const account = { user: null, isDev: false, maxLevelBeaten: 0, trainingDone: localStorage.getItem('cc3d_training') === '1' };
 const listeners = [];
 export function onAccountChange(fn) { listeners.push(fn); }
 const emit = () => listeners.forEach(fn => { try { fn(account); } catch (e) { console.warn(e); } });
@@ -42,6 +42,8 @@ export function initFirebase() {
         try {
             const snap = await progressDoc(user.uid).get();
             account.maxLevelBeaten = snap.exists ? (snap.data().maxLevelBeaten || 0) : 0;
+            // anyone who has already beaten a level has clearly done their training
+            if (snap.exists && (snap.data().trainingDone || account.maxLevelBeaten >= 1)) account.trainingDone = true;
             emit();
         } catch (e) { console.warn('Fetch progress issue:', e); }
     });
@@ -63,4 +65,12 @@ export async function toggleLogin() {
     } else {
         try { await auth.signInWithPopup(provider); } catch (e) { console.warn('Login failed:', e); }
     }
+}
+
+export async function saveTrainingDone() {
+    account.trainingDone = true;
+    localStorage.setItem('cc3d_training', '1');
+    emit();
+    if (!account.user || !db) return;
+    try { await progressDoc(account.user.uid).set({ trainingDone: true }, { merge: true }); } catch (e) { console.warn('Save training issue:', e); }
 }

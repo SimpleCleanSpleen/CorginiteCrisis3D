@@ -8,7 +8,7 @@ import { LANDMARKS, BACKDROP_FRONT, BACKDROP_MID, BACKDROP_FAR } from './buildin
 import { ActionScene } from './cutscene.js';
 import { disposeModel, noOutline, GEO, addOutlines } from './toon.js';
 import { blobShadowTex, noiseTex, preloadLogo } from './textures.js';
-import { initFirebase, account, onAccountChange, saveProgress, toggleLogin } from './firebase.js';
+import { initFirebase, account, onAccountChange, saveProgress, saveTrainingDone, toggleLogin } from './firebase.js';
 import { sfx } from './sfx.js';
 import { music } from './music.js';
 // night missions get the creepy theme, Bella's dusk level gets her groove
@@ -208,8 +208,11 @@ const bellaModel = buildBella();
 bellaModel.visible = false;
 actors.add(bellaModel);
 let heroOverride = params.get('hero');
+let trainingMode = null; // 'basic' = training level before level 1, 'bella' = Bella's drills before level 4
+const tutHeroFor = (type) => (type && type.startsWith('bella')) ? 'bella' : 'corgi';
 function currentHero() {
     if (heroOverride) return heroOverride;
+    if (playMode === 'TUTORIAL') return tutHeroFor(currentTutType || (tutorialQueue && tutorialQueue[0]));
     return (playMode === 'NORMAL' && LEVELS[currentLevel] && LEVELS[currentLevel].hero) || 'corgi';
 }
 
@@ -1004,6 +1007,7 @@ function updateBubbles(dtSec) {
                 if (o.markedForDeletion || o.type === 'truck' || (o.type === 'drone' && o.isFalling)) continue;
                 if (colliderect({ x: b.x, y: b.y, w: b.w, h: b.h }, o.getRect())) {
                     o.kill();
+                    if (playMode === 'TUTORIAL' && currentTutType === 'bellashout') { tutProgress++; tutorialProgressHUD.innerText = tutProgress + '/' + tutGoal; }
                     spawnParticles(b.x + b.w / 2, b.y + b.h / 2, ['#E86A9A', '#FFF8FC', '#F4A8C0'], 18);
                     b.life = 0;
                     break;
@@ -1060,6 +1064,7 @@ const allMenus = [startMenu, levelMenu, scoreMenu, pauseMenu, controlsMenu, obje
 function hideMenus() { allMenus.forEach(m => m.style.display = 'none'); }
 
 function initMenu() {
+    trainingMode = null;
     clearEntities();
     stopAction();
     hideMenus();
@@ -1260,20 +1265,28 @@ codecMenu.addEventListener('click', advanceCodec);
 // ------------------------------------------------------------------ tutorials
 function startNextTutorial(isInitial) {
     if (tutorialQueue.length === 0) {
+        if (trainingMode === 'basic') { trainingMode = null; saveTrainingDone(); startGame('NORMAL', null, [], 1); return; }
+        if (trainingMode === 'bella') { trainingMode = null; startGame('NORMAL', null, [], 4); return; }
         initMenu();
         if (!isAllTutorials) { startMenu.style.display = 'none'; tutorialMenu.style.display = 'flex'; }
         return;
     }
+    const first = !currentTutType;
     currentTutType = tutorialQueue.shift();
     tutPhase = 0; tutProgress = 0;
-    if (!isInitial) { corg = new Corg(); corg.x = 100; }
+    const want = tutHeroFor(currentTutType);
+    if (!isInitial || !corg || corg.hero !== want) { corg = new Corg(want); corg.x = 100; }
+    const intro = first && trainingMode === 'basic' ? '<b>TRAINING</b> - clear every drill to start your first mission.<br><br>'
+        : first && trainingMode === 'bella' ? "<b>BELLA'S DRILLS</b> - she moves differently. Clear these to start level 4.<br><br>" : '';
     clearEntities();
     updateHealthHUD();
     tutorialProgressHUD.style.display = 'none';
-    if (currentTutType === 'movement') showTutorialMsg('Collect all the mail to complete.');
-    else if (currentTutType === 'sploot') { tutGoal = 3; showTutorialMsg('Hold DOWN before landing on a drone to Sploot Bomb it! Destroy 3 drones.'); }
-    else if (currentTutType === 'control') { tutGoal = 3; showTutorialMsg('Land on a drone, then press DOWN to steer it to the ground. Destroy 3 drones.'); }
-    else if (currentTutType === 'health') { currentHealth = 1; updateHealthHUD(); showTutorialMsg('Collect bones to restore health. Each heart in the top right represents one health.'); }
+    if (currentTutType === 'movement') showTutorialMsg(intro + 'Collect all the mail to complete.');
+    else if (currentTutType === 'sploot') { tutGoal = 3; showTutorialMsg(intro + 'Hold DOWN before landing on a drone to Sploot Bomb it! Destroy 3 drones.'); }
+    else if (currentTutType === 'control') { tutGoal = 3; showTutorialMsg(intro + 'Land on a drone, then press DOWN to steer it to the ground. Destroy 3 drones.'); }
+    else if (currentTutType === 'health') { currentHealth = 1; updateHealthHUD(); showTutorialMsg(intro + 'Collect bones to restore health. Each heart in the top right represents one health.'); }
+    else if (currentTutType === 'bellajump') showTutorialMsg(intro + "Bella can't fly. Press JUMP, then JUMP again in the air for a flipping double jump! Grab the high mail.");
+    else if (currentTutType === 'bellashout') { tutGoal = 3; showTutorialMsg(intro + 'Press SHIFT to shout! Her words knock out enemies. Take out 3 targets - jump to shout at the drone.'); }
 }
 function showTutorialMsg(msg) { gameState = 'TUTORIAL_TEXT'; tutorialMsgBox.innerHTML = msg; tutorialMsgBox.style.display = 'block'; }
 function dismissTutorialMsg() {
@@ -1288,6 +1301,13 @@ function dismissTutorialMsg() {
         tutorialProgressHUD.style.display = 'block';
         tutorialProgressHUD.innerText = tutProgress + '/' + tutGoal;
         if (tutPhase === 0) { spawnTutorialDrone(); tutPhase = 1; }
+    } else if (currentTutType === 'bellajump') {
+        // too high for one jump, easy with two
+        if (tutPhase === 0) { [450, 850, 1250].forEach(x => icons.push(new Pickup('mail', 1, true, x, 290))); tutPhase = 1; }
+    } else if (currentTutType === 'bellashout') {
+        tutorialProgressHUD.style.display = 'block';
+        tutorialProgressHUD.innerText = tutProgress + '/' + tutGoal;
+        if (tutPhase === 0) { spawnShoutTarget(); tutPhase = 1; }
     } else if (currentTutType === 'health') {
         if (tutPhase === 0) {
             const minL = window.isPortraitDevice ? 1 : 0;
@@ -1295,6 +1315,18 @@ function dismissTutorialMsg() {
             bones.push(new Pickup('bone', minL, true, 600 + Math.random() * 600, 200 + Math.random() * 400));
             tutPhase = 1;
         }
+    }
+}
+// Bella's shout drill: alternate a carrier on the street and a drone she has to jump at
+function spawnShoutTarget() {
+    if (tutProgress % 2 === 0) {
+        const o = new Obstacle('mailman', 3, false, false, 'walker' + Math.floor(Math.random() * 5), true);
+        o.x = SCREEN_WIDTH - 320;
+        obstacles.push(o);
+    } else {
+        const o = new Obstacle('drone', 2, false, false, 'drone1a', true);
+        o.x = SCREEN_WIDTH * 0.62;
+        obstacles.push(o);
     }
 }
 function spawnTutorialDrone() {
@@ -1404,17 +1436,28 @@ function updateViewer(dtSec) {
 }
 
 // ------------------------------------------------------------------ UI wiring
+function updateBellaTutButtons() {
+    const show = account.isDev || account.maxLevelBeaten >= 3;
+    document.querySelectorAll('.tut-bella').forEach(b => { b.style.display = show ? 'block' : 'none'; });
+}
 function updateDevButtonVisibility() {
+    updateBellaTutButtons();
     $('dev-start-btn').style.display = (account.isDev || params.has('dev')) ? 'block' : 'none'; // dev account only
 }
 function updateLevelSelectUI() {
     const grid = $('level-grid');
     grid.innerHTML = '';
+    const tb = document.createElement('button');
+    tb.className = 'ui-box menu-btn';
+    tb.innerText = account.trainingDone ? 'TRAINING ✓' : 'TRAINING';
+    tb.onclick = startTraining;
+    grid.appendChild(tb);
     for (let i = 1; i <= TOTAL_LEVELS; i++) {
         const btn = document.createElement('button');
         btn.className = 'ui-box menu-btn';
         // the dev account always has every level unlocked
-        if (account.isDev || i <= account.maxLevelBeaten + 1) { btn.innerText = `LEVEL ${i}`; btn.onclick = () => startGame('NORMAL', null, [], i); }
+        const open = i === 1 ? account.trainingDone : i <= account.maxLevelBeaten + 1;
+        if (account.isDev || open) { btn.innerText = `LEVEL ${i}`; btn.onclick = () => startGame('NORMAL', null, [], i); }
         else { btn.innerText = 'LOCKED'; btn.style.opacity = '0.5'; btn.style.pointerEvents = 'none'; }
         grid.appendChild(btn);
     }
@@ -1433,7 +1476,10 @@ const addBtnListener = (id, fn) => {
     btn.addEventListener('click', fn);
     btn.addEventListener('touchstart', (e) => { e.preventDefault(); fn(); }, { passive: false });
 };
-addBtnListener('start-btn', () => startGame('NORMAL', null, [], 1));
+function startTraining() { trainingMode = 'basic'; startGame('TUTORIAL', null, ['movement', 'sploot', 'control', 'health']); }
+function startBellaTraining() { trainingMode = 'bella'; startGame('TUTORIAL', null, ['bellajump', 'bellashout']); }
+// PLAY: training first if it hasn't been cleared yet
+addBtnListener('start-btn', () => account.trainingDone ? startGame('NORMAL', null, [], 1) : startTraining());
 addBtnListener('level-select-btn', () => { startMenu.style.display = 'none'; levelMenu.style.display = 'flex'; updateLevelSelectUI(); });
 addBtnListener('level-back-btn', () => { levelMenu.style.display = 'none'; startMenu.style.display = 'flex'; });
 addBtnListener('login-btn', toggleLogin);
@@ -1454,10 +1500,14 @@ document.querySelectorAll('.dev-enemy-btn').forEach(btn => {
     btn.addEventListener('click', fn);
     btn.addEventListener('touchstart', (e) => { e.preventDefault(); fn(); }, { passive: false });
 });
-addBtnListener('tut-start-btn', () => { startMenu.style.display = 'none'; tutorialMenu.style.display = 'flex'; previousMenuState = 'MENU'; });
+addBtnListener('tut-start-btn', () => { updateBellaTutButtons(); startMenu.style.display = 'none'; tutorialMenu.style.display = 'flex'; previousMenuState = 'MENU'; });
 addBtnListener('tut-back-btn', () => { tutorialMenu.style.display = 'none'; if (previousMenuState === 'PAUSE') pauseMenu.style.display = 'flex'; else startMenu.style.display = 'flex'; });
 document.querySelectorAll('.tut-btn').forEach(btn => {
-    const fn = () => { const t = btn.getAttribute('data-tut'); startGame('TUTORIAL', null, t === 'all' ? ['movement', 'sploot', 'control', 'health'] : [t]); };
+    const fn = () => {
+        const t = btn.getAttribute('data-tut');
+        trainingMode = null;
+        startGame('TUTORIAL', null, t === 'all' ? ['movement', 'sploot', 'control', 'health'] : t === 'bellaall' ? ['bellajump', 'bellashout'] : [t]);
+    };
     btn.addEventListener('click', fn);
     btn.addEventListener('touchstart', (e) => { e.preventDefault(); fn(); }, { passive: false });
 });
@@ -1549,7 +1599,7 @@ window.addEventListener('keydown', (e) => {
         if (e.repeat) return;
         if (gameState === 'PLAY') corg.flap();
         else if (gameState === 'GAMEOVER' && playMode !== 'TUTORIAL') quickRestart();
-        else if (gameState === 'MENU') startGame('NORMAL', null, [], 1);
+        else if (gameState === 'MENU') { if (account.trainingDone) startGame('NORMAL', null, [], 1); else startTraining(); }
     }
     if (e.code === 'Escape') {
         if (gameState === 'PLAY') { gameState = 'PAUSE'; pauseMenu.style.display = 'flex'; }
@@ -1587,6 +1637,7 @@ let lastTime = 0, frameCount = 0;
 // test autopilot (?bot=1): hops between lanes and grabs mail
 const bot = params.has('bot');
 function runBot() {
+    if (gameState === 'TUTORIAL_TEXT' && frameCount % 30 === 0) { dismissTutorialMsg(); return; }
     if (gameState === 'CUTSCENE' && !action && frameCount % 30 === 0) { advanceCodec(); return; }
     if (gameState !== 'PLAY' || !corg) return;
     if (params.has('god')) currentHealth = MAX_HEALTH;
@@ -1766,7 +1817,7 @@ function onLevelComplete() {
     const go = () => startGame('NORMAL', null, [], nextLevel);
     if (currentLevel === 1) startCodecSequence(preLevel2Cutscene, go);
     else if (currentLevel === 2) startCodecSequence(postLevel2Cutscene, go);
-    else if (currentLevel === 3) startCodecSequence(postLevel3Cutscene, go);
+    else if (currentLevel === 3) startCodecSequence(postLevel3Cutscene, startBellaTraining);
     else if (currentLevel === 4) startCodecSequence([
         say(BARK, "Nice work, Bella. Bad news: the sun's going down and the scales are swarming the sorting district - trucks and all."),
         say(BELLA, "Lizards in the dark? Ew. Fine. I'll keep them busy."),
@@ -1816,6 +1867,7 @@ function frame(t, render) {
         const gamePaused = gameState === 'PAUSE' || gameState === 'OBJECTIVE' || (gameState === 'CONTROLS' && previousMenuState === 'PAUSE');
         if (gamePaused && !music.paused) music.pause();
         else if (!gamePaused && music.paused) music.resume();
+        if (bot && gameState === 'TUTORIAL_TEXT' && (frameCount++ % 30 === 0)) dismissTutorialMsg();
         if (paused) { if (render) { renderer.render(scene, camera); requestAnimationFrame(loop); } return; }
         dt = Math.min(frameTime / 16.67, 2);
 
@@ -1936,6 +1988,17 @@ function frame(t, render) {
                     } else if (tutPhase === 1 && obstacles.length === 0) spawnTutorialDrone();
                 } else if (currentTutType === 'health') {
                     if (currentHealth >= MAX_HEALTH && tutPhase !== 'congrats') { tutPhase = 'congrats'; showTutorialMsg('Congrats!'); }
+                } else if (currentTutType === 'bellajump') {
+                    if (tutPhase === 1 && icons.length === 0) { tutPhase = 'congrats'; showTutorialMsg('Yaaas! Congrats!'); }
+                } else if (currentTutType === 'bellashout') {
+                    if (tutProgress >= tutGoal && tutPhase !== 'congrats') {
+                        tutPhase = 'congrats';
+                        tutorialProgressHUD.style.display = 'none';
+                        obstacles.forEach(o => o.remove()); obstacles = [];
+                        showTutorialMsg('Slay! Congrats!');
+                    } else if (tutPhase === 1 && !obstacles.some(o => !o.markedForDeletion && !o.isFalling)) {
+                        if (!obstacles.length) spawnShoutTarget();
+                    }
                 }
             }
 
@@ -2047,7 +2110,9 @@ async function boot() {
         startCodecSequence(script, initMenu);
         const skip = parseInt(params.get('skip') || (which === 'A' || !which ? '2' : '0'), 10);
         for (let i = 0; i < skip; i++) advanceCodec();
-    } else if (params.has('tut')) startGame('TUTORIAL', null, [params.get('tut')]);
+    } else if (params.has('tut')) startGame('TUTORIAL', null, params.get('tut').split(','));
+    else if (params.has('train')) { if (params.get('train') === 'bella') startBellaTraining(); else startTraining(); }
+    else if (params.has('levels')) { startMenu.style.display = 'none'; levelMenu.style.display = 'flex'; updateLevelSelectUI(); }
     else if (params.has('devenemy')) startGame('DEV', params.get('devenemy'));
     if (params.has('sim')) {
         let ft = performance.now();
