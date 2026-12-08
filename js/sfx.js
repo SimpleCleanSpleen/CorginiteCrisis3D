@@ -1,12 +1,16 @@
 // Tiny synthesized sound effects (no audio files needed).
 let ctx = null;
-function ac() {
-    if (sfx.muted) return null;
+// shared AudioContext (also used by the music sequencer)
+export function getCtx() {
     if (!ctx) {
         try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; }
     }
     if (ctx.state === 'suspended') ctx.resume();
     return ctx;
+}
+function ac() {
+    if (sfx.muted) return null;
+    return getCtx();
 }
 function noiseBuf(a, dur) {
     const b = a.createBuffer(1, Math.floor(a.sampleRate * dur), a.sampleRate);

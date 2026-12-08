@@ -5,59 +5,13 @@ import * as THREE from 'three';
 import { toon, noOutline, G, S, B, Cy, Co, shade, addOutlines } from './toon.js';
 import { skyTex, roadTex, sidewalkTex, facadeTex, FACADE_COUNT, glowTex } from './textures.js';
 import { buildStreetLamp, buildMailbox, buildHydrant, buildTree, buildBench } from './models.js';
+import { LANDMARKS, FONTS, glowMats, animated, preloadImages } from './buildings3d.js';
 
 export const GROUND_Y = -420;      // world y of the street the characters stand on
 const SIDEWALK_Y = GROUND_Y + 10;
 
-export const FEATURE_TILES = [
-    { id: 'gym', src: 'assets/buildings/gym.png' },
-    { id: 'uthoff', src: 'assets/buildings/uthoff.png' },
-    { id: 'koppies_diner', src: 'assets/buildings/koppies_diner.png' }, // keeps the truck beside the diner
-    { id: 'church', src: 'assets/buildings/church.png' },
-    { id: 'megs', src: 'assets/buildings/megs.png' },                   // keeps Mocha Matt's in Meg's lot
-];
-const TILE_SCALE = 1.3;
-
 function rand(a, b) { return a + Math.random() * (b - a); }
 function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
-
-// Analyse a cut-out tile so the 3D "body" behind the art never pokes above its silhouette.
-function analyseTile(img) {
-    const c = document.createElement('canvas');
-    c.width = img.width; c.height = img.height;
-    const ctx = c.getContext('2d');
-    ctx.drawImage(img, 0, 0);
-    const W = c.width, H = c.height;
-    const d = ctx.getImageData(0, 0, W, H).data;
-    // height of solid art in each column
-    const colH = new Array(W).fill(0);
-    for (let x = 0; x < W; x++) {
-        let y = 0;
-        while (y < H && d[(y * W + x) * 4 + 3] < 128) y++;
-        colH[x] = H - y;
-    }
-    // longest run of tall columns = the main building mass
-    let best = [0, W - 1], cur = -1;
-    for (let x = 0; x <= W; x++) {
-        const tall = x < W && colH[x] >= H * 0.45;
-        if (tall && cur < 0) cur = x;
-        if (!tall && cur >= 0) { if (x - 1 - cur > best[1] - best[0] || best[1] - best[0] === W - 1) best = [cur, x - 1]; cur = -1; }
-    }
-    const inset = Math.floor((best[1] - best[0]) * 0.03);
-    const x0 = best[0] + inset, x1 = best[1] - inset;
-    let minTop = H;
-    for (let x = x0; x <= x1; x++) minTop = Math.min(minTop, colH[x]);
-    let r = 0, g = 0, b = 0, n = 0;
-    for (let y = Math.floor(H * 0.45); y < H * 0.9; y += 3) {
-        for (let x = x0; x < x0 + (x1 - x0) * 0.08; x += 2) {
-            const i = (y * W + x) * 4;
-            if (d[i + 3] > 200) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
-        }
-    }
-    const col = n ? new THREE.Color(r / n / 255, g / n / 255, b / n / 255) : new THREE.Color(0xD9846E);
-    col.convertSRGBToLinear();
-    return { bodyH: Math.max(0.2, minTop / H - 0.03), bodyX0: x0 / W, bodyX1: x1 / W, side: col };
-}
 
 export class World {
     constructor(scene, camera) {
@@ -67,7 +21,6 @@ export class World {
         this.theme = 'day';
         this.themeMats = [];   // materials that change with day/night
         this.rows = [];
-        this.tileInfo = {};
         this.lastTiles = [];
         this.lamps = [];
         this.SW = 1600;
@@ -77,17 +30,29 @@ export class World {
     }
 
     async load() {
-        const loader = new THREE.TextureLoader();
-        await Promise.all(FEATURE_TILES.map(t => new Promise((res) => {
-            loader.load(t.src, (tex) => {
-                tex.colorSpace = THREE.SRGBColorSpace;
-                tex.anisotropy = 4;
-                const info = analyseTile(tex.image);
-                this.tileInfo[t.id] = { tex, w: tex.image.width * TILE_SCALE, h: tex.image.height * TILE_SCALE, ...info };
-                res();
-            }, undefined, () => res());
-        })));
+        // sign fonts must be ready before the sign textures are drawn
+        try { await Promise.all(FONTS.map(f => document.fonts.load(f))); } catch (e) { /* fall back to default fonts */ }
+        await preloadImages();
+        this.landmarks = {};
+        for (const L of LANDMARKS) {
+            const proto = L.build();
+            // clones share this prototype's GPU resources, so never dispose them
+            proto.traverse(o => {
+                if (o.geometry) o.geometry.userData.shared = true;
+                if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.userData.cached = true; });
+            });
+            this.landmarks[L.id] = proto;
+        }
+        this.applyGlow();
         this.buildRows();
+    }
+
+    applyGlow() {
+        const night = this.theme !== 'day';
+        for (const gm of glowMats) {
+            gm.mat.emissive.setHex(night ? 0xffffff : 0x000000);
+            gm.mat.emissiveIntensity = night ? gm.intensity : 0;
+        }
     }
 
     lights() {
@@ -176,7 +141,7 @@ export class World {
         const self = this;
         this.rows = [
             { z: -300, items: [], gap: [140, 420], make: () => self.makeProp() },
-            { z: -470, items: [], gap: [6, 50], make: () => self.makeFeature() },
+            { z: -500, items: [], gap: [14, 60], make: () => self.makeFeature() },
             { z: -1050, items: [], gap: [0, 40], make: () => self.makeGeneric(rand(200, 360), rand(380, 720), 260) },
             { z: -1800, items: [], gap: [0, 30], make: () => self.makeGeneric(rand(260, 460), rand(480, 980), 320) },
             { z: -3200, items: [], gap: [0, 10], make: () => self.makeGeneric(rand(380, 620), rand(600, 1300), 360, true) },
@@ -201,41 +166,20 @@ export class World {
     }
 
     makeFeature() {
-        const ids = Object.keys(this.tileInfo);
+        const ids = Object.keys(this.landmarks || {});
         if (!ids.length) return this.makeGeneric(300, 400, 200);
-        // occasionally a generic building between the hand-drawn ones
-        if (Math.random() < 0.18) return this.makeGeneric(rand(180, 260), rand(300, 420), 160, false, 0x1);
+        // occasionally a generic building between the landmarks
+        if (Math.random() < 0.18) return this.makeGeneric(rand(180, 260), rand(300, 420), 160, false);
         let id;
         do { id = pick(ids); } while (ids.length > 2 && this.lastTiles.includes(id));
         this.lastTiles.push(id); if (this.lastTiles.length > 2) this.lastTiles.shift();
-        const info = this.tileInfo[id];
-        const g = new THREE.Group();
-        const planeMat = noOutline(new THREE.MeshBasicMaterial({ map: info.tex, transparent: true, alphaTest: 0.35, color: this.theme === 'night' ? 0x8088C0 : 0xffffff }));
-        this.themeMats.push({ mat: planeMat, day: 0xffffff, night: 0x8088C0, temp: true });
-        const plane = new THREE.Mesh(new THREE.PlaneGeometry(info.w, info.h), planeMat);
-        plane.position.set(0, SIDEWALK_Y + info.h / 2 - 2, 0);
-        g.add(plane);
-        // 3D body behind the art so the buildings have real depth in perspective
-        const bodyMat = toon(0xffffff, { unique: true });
-        bodyMat.color.copy(info.side).multiplyScalar(0.92);
-        bodyMat.userData.dayColor = bodyMat.color.clone();
-        this.themeMats.push({ mat: bodyMat, dayC: bodyMat.color.clone(), temp: true });
-        const bh = info.h * info.bodyH;
-        const bw = info.w * (info.bodyX1 - info.bodyX0);
-        const body = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, 200), bodyMat);
-        body.position.set(info.w * ((info.bodyX0 + info.bodyX1) / 2 - 0.5), SIDEWALK_Y + bh / 2, -102);
-        g.add(body);
-        g.userData.width = info.w;
-        g.userData.mats = [planeMat, bodyMat];
-        this.applyThemeTo(planeMat, bodyMat);
-        return g;
-    }
-
-    applyThemeTo(planeMat, bodyMat) {
-        const night = this.theme === 'night';
-        planeMat.color.setHex(night ? 0x7E86BE : 0xffffff);
-        bodyMat.color.copy(bodyMat.userData.dayColor);
-        if (night) bodyMat.color.multiply(new THREE.Color(0x6A70A8));
+        const proto = this.landmarks[id];
+        const g = proto.clone(true);
+        g.position.set(0, SIDEWALK_Y, 0);
+        const holder = new THREE.Group();
+        holder.add(g);
+        holder.userData.width = proto.userData.width;
+        return holder;
     }
 
     makeGeneric(w, h, d, far, tag) {
@@ -275,18 +219,19 @@ export class World {
     }
 
     applyGenericTheme(tm) {
-        const night = this.theme === 'night';
-        tm.front.color.setHex(night ? 0x6870A8 : 0xffffff);
-        tm.front.emissive.setHex(night ? 0xffffff : 0x000000);
-        tm.front.emissiveIntensity = night ? 0.9 : 0;
+        const night = this.theme === 'night', dusk = this.theme === 'dusk';
+        tm.front.color.setHex(night ? 0x6870A8 : dusk ? 0xD8A8A0 : 0xffffff);
+        tm.front.emissive.setHex(night || dusk ? 0xffffff : 0x000000);
+        tm.front.emissiveIntensity = night ? 0.9 : dusk ? 0.45 : 0;
         tm.side.color.copy(tm.sideDay); tm.roof.color.copy(tm.roofDay);
         if (night) { tm.side.color.multiply(new THREE.Color(0x6870A8)); tm.roof.color.multiply(new THREE.Color(0x6870A8)); }
+        if (dusk) { tm.side.color.multiply(new THREE.Color(0xD8A8A0)); tm.roof.color.multiply(new THREE.Color(0xD8A8A0)); }
     }
 
     makeProp() {
         const r = Math.random();
         let obj, w = 60;
-        if (r < 0.42) { obj = buildStreetLamp(this.theme === 'night'); w = 70; this.addLampGlow(obj); }
+        if (r < 0.42) { obj = buildStreetLamp(this.theme !== 'day'); w = 70; this.addLampGlow(obj); }
         else if (r < 0.58) obj = buildMailbox();
         else if (r < 0.72) obj = buildHydrant();
         else if (r < 0.88) { obj = buildTree(); w = 90; }
@@ -302,12 +247,12 @@ export class World {
         const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex('rgba(255,225,150,0.9)'), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
         glow.scale.set(260, 260, 1);
         glow.position.set(38, 250, 6);
-        glow.visible = this.theme === 'night';
+        glow.visible = this.theme !== 'day';
         lamp.add(glow);
         const pool = noOutline(new THREE.MeshBasicMaterial({ map: glowTex('rgba(255,220,150,0.55)'), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
         const poolM = new THREE.Mesh(new THREE.PlaneGeometry(300, 160), pool);
         poolM.rotation.x = -Math.PI / 2; poolM.position.set(38, 2, 40);
-        poolM.visible = this.theme === 'night';
+        poolM.visible = this.theme !== 'day';
         lamp.add(poolM);
         lamp.userData.glows = [glow, poolM];
         this.lamps.push(lamp);
@@ -316,23 +261,24 @@ export class World {
     setTheme(theme) {
         if (this.theme === theme) return;
         this.theme = theme;
-        const night = theme === 'night';
+        const dusk = theme === 'dusk';
+        const night = theme === 'night' || dusk;   // dusk shares the lit-window / lamp look
         this.scene.background = skyTex(theme);
-        this.scene.fog.color.setHex(night ? 0x2A2A50 : 0xEDE3C0);
-        this.nightSky.visible = night;
+        this.scene.fog.color.setHex(dusk ? 0xC98A7A : night ? 0x2A2A50 : 0xEDE3C0);
+        this.nightSky.visible = theme === 'night';
         this.clouds.visible = true;
-        this.amb.color.setHex(night ? 0x8090D0 : 0xffffff);
-        this.amb.intensity = night ? 0.8 : 1.0;
-        this.hemi.intensity = night ? 0.4 : 0.8;
-        this.sun.color.setHex(night ? 0xA8B8FF : 0xFFF1D8);
-        this.sun.intensity = night ? 1.3 : 2.2;
+        this.amb.color.setHex(dusk ? 0xE0A090 : night ? 0x8090D0 : 0xffffff);
+        this.amb.intensity = dusk ? 0.95 : night ? 0.8 : 1.0;
+        this.hemi.intensity = dusk ? 0.6 : night ? 0.4 : 0.8;
+        this.sun.color.setHex(dusk ? 0xFFB070 : night ? 0xA8B8FF : 0xFFF1D8);
+        this.sun.intensity = dusk ? 1.9 : night ? 1.3 : 2.2;
         this.sun.position.set(night ? 600 : -400, 900, 1000);
         for (const m of this.themeMats) {
             if (m.front) this.applyGenericTheme(m);
-            else if (m.dayC) { m.mat.color.copy(m.dayC); if (night) m.mat.color.multiply(new THREE.Color(0x6A70A8)); }
             else if (m.mat.isMeshBasicMaterial) m.mat.color.setHex(night ? 0x7E86BE : 0xffffff);
-            else m.mat.color.setHex(night ? m.night : m.day);
+            else m.mat.color.setHex(theme === 'night' ? m.night : dusk ? (m.dusk || new THREE.Color(m.day).lerp(new THREE.Color(m.night), 0.45).getHex()) : m.day);
         }
+        this.applyGlow();
         for (const l of this.lamps) {
             l.userData.glows.forEach(gl => gl.visible = night);
             l.userData.bulb.material.color.setHex(night ? 0xFFE9A8 : 0xF4E7C4);
@@ -360,6 +306,8 @@ export class World {
             }
             this.fillRow(row);
         }
+        const tt = (this.animT = (this.animT || 0) + (dtSec || 0.016));
+        for (const fn of animated) fn(tt);
         for (const c of this.clouds.children) {
             c.position.x -= c.userData.speed * dtFrames;
             if (c.position.x < -6000) c.position.x = 6000;

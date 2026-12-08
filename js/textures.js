@@ -145,7 +145,9 @@ export function skyTex(theme) {
     return memo('sky' + theme, () => {
         const [c, ctx] = canvas(8, 512);
         const g = ctx.createLinearGradient(0, 0, 0, 512);
-        if (theme === 'night') {
+        if (theme === 'dusk') {
+            g.addColorStop(0, '#4A3E6E'); g.addColorStop(0.5, '#C9707A'); g.addColorStop(1, '#F4B57A');
+        } else if (theme === 'night') {
             g.addColorStop(0, '#141A33'); g.addColorStop(0.55, '#2A2A55'); g.addColorStop(1, '#5A3F66');
         } else {
             g.addColorStop(0, '#B9D2B8'); g.addColorStop(0.55, '#E6E6BE'); g.addColorStop(1, '#F7DDB0');

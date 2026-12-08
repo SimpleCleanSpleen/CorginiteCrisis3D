@@ -1,28 +1,21 @@
-// Fully staged 3D version of the level 1 -> 2 "static" action beat:
-// mail carriers rip off their disguises, Super Corg fights, then Agent
-// Barklee's tennis-ball mortar team wipes the reptilians out.
+// Staged 3D cutscenes.
+//  A  (before level 2): Barklee's call cuts to static, the mail carriers close in
+//                       and rip off their disguises. Super Corg springs into action...
+//  B  (after level 2):  the reptilians overwhelm the perimeter, then Barklee's
+//                       tennis-ball mortar team wipes them out.
+//  C  (after level 3):  Super Corg breaks Barky Bella out of a mail-truck crate.
 import * as THREE from 'three';
-import { buildWalker, buildTennisBall, WALKERS, LIZARD_SKINS } from './models.js';
+import { buildWalker, buildTennisBall, buildMailTruck, bubbleTexture, LIZARD_SKINS } from './models.js';
 import { GROUND_Y } from './world.js';
-import { noOutline, disposeModel } from './toon.js';
+import { noOutline, disposeModel, G, B, Cy, addOutlines } from './toon.js';
 import { sfx } from './sfx.js';
 
 const FACE_RIGHT = -0.3, FACE_LEFT = -Math.PI + 0.3;
 
-const CAPTIONS = [
-    [0.2, '[SFX: BZZZZT! CRACKLE!] The transmission cuts to heavy static...'],
-    [1.6, 'Shadows stretch across the street as the local mail carriers close in.'],
-    [4.1, 'They violently rip off their human disguises, revealing scaly, hissing reptilians underneath!'],
-    [5.7, 'Super Corg springs into action, dodging razor-sharp claws and biting back!'],
-    [8.0, '...but the reptilian numbers quickly overwhelm the perimeter.'],
-    [9.6, '[SFX: THWACK! THWACK! THWACK!] A barrage of neon-green tennis balls rains down from above!'],
-    [12.6, 'A brilliant flash of kinetic energy, and the reptilian forces are vaporized.'],
-];
-export const ACTION_LENGTH = 15.2;
-
 export class ActionScene {
-    constructor(api) {
-        this.api = api; // { scene, corgModel, cam, D, spawnParticles, captionEl }
+    constructor(api, part) {
+        this.api = api;
+        this.part = part || 'A';
     }
 
     start(onDone) {
@@ -33,11 +26,32 @@ export class ActionScene {
         this.actors = [];
         this.balls = [];
         this.flashes = [];
+        this.sprites = [];
         this.group = new THREE.Group();
         a.scene.add(this.group);
         this.corg = { x: 0, y: GROUND_Y, vx: 0, vy: 0, state: 'stand', air: false, face: 1 };
+        this.bella = null;
+        this.beatIdx = 0;
+        this.done = false;
+        a.letterbox(true);
+        if (this.part === 'A') this.setupA();
+        else if (this.part === 'B') this.setupB();
+        else this.setupC();
+    }
+
+    // ---------------------------------------------------------------- part A
+    setupA() {
+        const a = this.api;
+        this.length = 8.2;
+        this.captions = [
+            [0.2, '[SFX: BZZZZT! CRACKLE!] The transmission cuts to heavy static...'],
+            [1.6, 'Shadows stretch across the street as the local mail carriers close in.'],
+            [4.1, 'They violently rip off their human disguises, revealing scaly, hissing reptilians underneath!'],
+            [6.0, 'Super Corg springs into action!'],
+        ];
         this.beats = [
             [0.0, () => { sfx.static(); a.staticBurst(900); }],
+            [0.35, () => a.setTheme('night')],
             [1.0, () => {
                 this.addWalker(1, -1150, -340, false);
                 this.addWalker(2, -1350, -580, false);
@@ -46,24 +60,127 @@ export class ActionScene {
             }],
             [3.4, () => this.actors.forEach(x => { x.state = 'shake'; })],
             [4.1, () => { sfx.rip(); setTimeout(() => sfx.hiss(), 150); this.actors.forEach(x => this.reveal(x)); a.shake(10); }],
-            [5.7, () => this.corgJump(this.actors[0])],
-            [6.9, () => this.corgJump(this.actors[2])],
-            [8.0, () => {
-                this.addWalker(3, -1300, -230, true, 0);
-                this.addWalker(1, 1300, 220, true, 1);
-                this.addWalker(2, -1500, -470, true, 2);
-                this.addWalker(4, 1500, 460, true, 3);
+            [5.0, () => this.actors.forEach(x => { x.state = 'stalk'; x.tx = x.x * 0.6; })],
+            [6.0, () => this.corgJump(this.actors[0])],
+        ];
+        a.setCameraTarget(new THREE.Vector3(0, -170, a.D * 0.6), new THREE.Vector3(0, -270, 0));
+    }
+
+    // ---------------------------------------------------------------- part B
+    setupB() {
+        const a = this.api;
+        this.length = 9.6;
+        this.captions = [
+            [0.3, 'Super Corg fights on, dodging razor-sharp claws and biting back...'],
+            [2.0, '...but the reptilian numbers quickly overwhelm the perimeter.'],
+            [3.8, '[SFX: THWACK! THWACK! THWACK!] A barrage of neon-green tennis balls rains down from above!'],
+            [6.8, 'A brilliant flash of kinetic energy, and the reptilian forces are vaporized.'],
+        ];
+        this.beats = [
+            [0.0, () => {
+                this.addWalker(3, -1100, -260, true, 0);
+                this.addWalker(1, 1100, 240, true, 1);
+                this.addWalker(2, -1350, -470, true, 2);
+                this.addWalker(4, 1350, 470, true, 3);
+                this.addWalker(0, -1600, -680, true, 4);
+                this.addWalker(1, 1600, 690, true, 0);
                 sfx.hiss();
             }],
-            [8.4, () => this.corgJump(null, -80)],
-            [9.6, () => { this.barrage = { next: 0, count: 0 }; }],
-            [12.4, () => this.actors.forEach(x => { if (x.alive) this.vaporize(x); })],
-            [12.8, () => { this.corg.state = 'stand'; }],
+            [0.8, () => this.corgJump(null, -120)],
+            [2.4, () => { // two of them climb onto the others - creepy tower
+                this.stackOn(this.actors[2], this.actors[0]);
+                this.stackOn(this.actors[3], this.actors[1]);
+            }],
+            [3.8, () => { this.barrage = { start: 3.8, next: 0, count: 0 }; }],
+            [6.6, () => this.actors.forEach(x => { if (x.alive) this.vaporize(x); })],
+            [7.0, () => { this.corg.state = 'stand'; }],
         ];
-        this.beatIdx = 0;
-        a.setCameraTarget(new THREE.Vector3(0, -170, a.D * 0.6), new THREE.Vector3(0, -270, 0));
-        a.letterbox(true);
-        this.done = false;
+        a.setCameraTarget(new THREE.Vector3(0, -170, a.D * 0.62), new THREE.Vector3(0, -260, 0));
+    }
+
+    // ---------------------------------------------------------------- part C: rescuing Barky Bella
+    setupC() {
+        const a = this.api;
+        this.length = 11.5;
+        this.captions = [
+            [0.2, 'Behind the last mail truck, Super Corg finds a dog crate stamped RETURN TO SENDER.'],
+            [3.2, 'CHOMP! The padlock snaps clean off.'],
+            [4.8, 'Out bounces a black lab with serious attitude.'],
+            [8.0, 'Barky Bella has joined the resistance!'],
+        ];
+        const truck = buildMailTruck(true);
+        truck.position.set(300, GROUND_Y, -140);
+        truck.rotation.y = 0.2;
+        this.group.add(truck);
+        this.truck = truck;
+        // the crate
+        const crate = G(this.group, 140, GROUND_Y, 20);
+        B(crate, 0x8D6A55, 170, 8, 110, 0, 4, 0);
+        B(crate, 0x8D6A55, 170, 8, 110, 0, 128, 0);
+        const bars = [];
+        for (let i = 0; i < 9; i++) {
+            const bar = Cy(crate, 0x6B6B6B, 3, 3, 122, -76 + i * 19, 66, 52);
+            bars.push(bar);
+        }
+        B(crate, 0x8D6A55, 8, 130, 110, -84, 66, 0); B(crate, 0x8D6A55, 8, 130, 110, 84, 66, 0);
+        const lock = B(crate, 0xEBD188, 16, 18, 8, -84, 66, 58);
+        addOutlines(crate);
+        const tag = this.makeSign('RETURN TO SENDER', 0, 150, 60);
+        crate.add(tag);
+        this.crate = { g: crate, bars, lock };
+        this.corg.x = -700;
+        const bm = this.api.bellaModel;
+        bm.visible = true;
+        bm.scale.setScalar(0.95);
+        this.bella = { x: 140, y: GROUND_Y + 8, vx: 0, vy: 0, air: false, state: 'stand', flip: 0 };
+        this.beats = [
+            [0.4, () => { this.corg.walkTo = -120; }],
+            [2.5, () => this.corgJump(null, -30)],
+            [3.2, () => { sfx.bite(); this.breakCrate(); a.shake(8); }],
+            [4.6, () => this.bellaHop(-260, 1)],
+            [5.6, () => { this.bellaHop(-360, 2); }],
+            [6.6, () => this.say('Yaaas!', -330, 150)],
+            [7.4, () => this.say('Slay!', -300, 180)],
+            [8.4, () => this.say('Bork!', -350, 160)],
+            [9.0, () => { this.truckLeaves = true; }],
+        ];
+        a.setCameraTarget(new THREE.Vector3(-60, -170, a.D * 0.6), new THREE.Vector3(-60, -270, 0));
+    }
+
+    makeSign(text, x, y, z) {
+        const c = document.createElement('canvas'); c.width = 512; c.height = 96;
+        const g = c.getContext('2d');
+        g.fillStyle = '#F6E3AA'; g.fillRect(0, 0, 512, 96); g.strokeStyle = '#8D4645'; g.lineWidth = 8; g.strokeRect(4, 4, 504, 88);
+        g.fillStyle = '#C9645A'; g.font = '56px "Lilita One"'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 256, 52);
+        const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(150, 28), noOutline(new THREE.MeshToonMaterial({ map: t })));
+        m.position.set(x, y, z); m.rotation.z = -0.05;
+        return m;
+    }
+
+    say(word, x, y) {
+        const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: bubbleTexture(word), transparent: true, depthWrite: false }));
+        sp.position.set(x, GROUND_Y + y, 60);
+        sp.scale.set(1, 1, 1);
+        this.group.add(sp);
+        this.sprites.push({ sp, t: 0 });
+        sfx.collect();
+    }
+
+    breakCrate() {
+        const c = this.crate;
+        c.lock.visible = false;
+        c.bars.forEach((b, i) => { b.userData.v = new THREE.Vector3((Math.random() - 0.5) * 500, 300 + Math.random() * 400, 200 + Math.random() * 200); b.userData.spin = (Math.random() - 0.5) * 12; });
+        c.broken = true;
+        const p = c.g.position;
+        this.api.spawnParticles(p.x, p.y + 60, p.z + 50, [0xEBD188, 0x8D6A55, 0x6B6B6B], 20, 8, true);
+    }
+
+    bellaHop(tx, n) {
+        const b = this.bella;
+        const T = 0.7;
+        b.vx = (tx - b.x) / T; b.vy = 850; b.air = true; b.flip = n === 2 ? 0.5 : 0;
+        sfx.jump();
     }
 
     addWalker(idx, x, tx, lizardFromStart, lzIdx) {
@@ -71,12 +188,19 @@ export class ActionScene {
         const human = lizardFromStart ? null : buildWalker(idx);
         const lizard = buildWalker(idx, lz);
         const z = (Math.random() - 0.5) * 120;
-        const actor = { human, lizard, x, tx, z, y: GROUND_Y, state: 'walk', alive: true, isLizard: lizardFromStart, vx: 0, vy: 0, spin: 0, flying: false, scale: 1 };
+        const actor = { human, lizard, x, tx, z, y: GROUND_Y, state: lizardFromStart ? 'stalk' : 'walk', alive: true, isLizard: lizardFromStart, vx: 0, vy: 0, spin: 0, flying: false, below: null };
         if (human) this.group.add(human);
         this.group.add(lizard);
         lizard.visible = lizardFromStart;
         this.actors.push(actor);
         return actor;
+    }
+
+    stackOn(top, base) {
+        if (!top || !base || !top.alive || !base.alive) return;
+        top.hop = { from: top.x, to: base.x, t: 0, base };
+        top.state = 'leap';
+        sfx.hiss();
     }
 
     reveal(x) {
@@ -138,8 +262,9 @@ export class ActionScene {
         this.api.letterbox(false);
         this.api.caption('');
         this.api.scene.remove(this.group);
-        this.group.traverse(o => { if (o.isMesh) {} });
         disposeModel(this.group);
+        if (this.api.bellaModel) { this.api.bellaModel.visible = false; this.api.bellaModel.rotation.set(0, 0, 0); }
+        this.api.corgModel.visible = false;
         this.api.resetCamera();
         if (this.onDone) this.onDone();
     }
@@ -149,10 +274,15 @@ export class ActionScene {
         this.t += dt;
         const t = this.t;
         while (this.beatIdx < this.beats.length && t >= this.beats[this.beatIdx][0]) { this.beats[this.beatIdx][1](); this.beatIdx++; }
-        while (this.capIdx < CAPTIONS.length && t >= CAPTIONS[this.capIdx][0]) { this.api.caption(CAPTIONS[this.capIdx][1]); this.capIdx++; }
+        while (this.capIdx < this.captions.length && t >= this.captions[this.capIdx][0]) { this.api.caption(this.captions[this.capIdx][1]); this.capIdx++; }
 
         // corgi
         const c = this.corg, cm = this.api.corgModel;
+        if (c.walkTo != null && !c.air) {
+            const d = c.walkTo - c.x;
+            if (Math.abs(d) > 4) { c.x += Math.sign(d) * 380 * dt; c.state = 'walk'; c.face = Math.sign(d); }
+            else { c.walkTo = null; c.state = 'stand'; }
+        }
         if (c.air) {
             c.vy -= 2400 * dt;
             c.x += c.vx * dt; c.y += c.vy * dt;
@@ -176,17 +306,67 @@ export class ActionScene {
         cm.rotation.set(0, c.face > 0 ? FACE_RIGHT : Math.PI - FACE_RIGHT, 0);
         cm.userData.update(dt, c.state);
 
+        // Bella (part C)
+        if (this.bella) {
+            const b = this.bella, bm = this.api.bellaModel;
+            if (b.air) {
+                b.vy -= 2400 * dt; b.x += b.vx * dt; b.y += b.vy * dt;
+                if (b.flip > 0) b.flip = Math.max(0, b.flip - dt);
+                b.state = b.vy > 0 ? 'jump' : 'fall';
+                if (b.y <= GROUND_Y) { b.y = GROUND_Y; b.air = false; b.state = 'stand'; }
+            } else if (this.sprites.length && this.sprites[this.sprites.length - 1].t < 0.4) b.state = 'shout';
+            else if (!b.air) b.state = 'stand';
+            if (!this.crate.broken) b.y = GROUND_Y + 8;
+            bm.visible = true;
+            bm.position.set(b.x, b.y, 20);
+            const faceLeft = b.air && b.vx < 0;
+            bm.rotation.set(0, faceLeft ? Math.PI + 0.3 : -0.3, b.flip > 0 ? (1 - b.flip / 0.5) * Math.PI * 2 * (faceLeft ? 1 : -1) : 0);
+            bm.userData.update(dt, b.state);
+        }
+        if (this.crate && this.crate.broken) {
+            for (const bar of this.crate.bars) {
+                const v = bar.userData.v;
+                v.y -= 1500 * dt;
+                bar.position.addScaledVector(v, dt);
+                bar.rotation.z += bar.userData.spin * dt;
+                if (bar.position.y < -40) bar.visible = false;
+            }
+        }
+        if (this.truck) {
+            this.truck.userData.update(this.truckLeaves ? dt : 0);
+            if (this.truckLeaves) this.truck.position.x -= 0; // parked; it just idles
+        }
+        for (const s of this.sprites) {
+            s.t += dt;
+            const k = Math.min(1, s.t * 6);
+            s.sp.scale.set(150 * k, 94 * k, 1);
+            s.sp.position.y += dt * 20;
+            s.sp.material.opacity = Math.max(0, 1 - Math.max(0, s.t - 1.2));
+        }
+
         // walkers / lizards
         for (const x of this.actors) {
             const m = x.isLizard ? x.lizard : x.human;
-            if (x.state === 'walk' || (x.isLizard && x.alive && !x.flying && Math.abs(x.tx - x.x) > 4)) {
+            if (x.hop) {
+                const h = x.hop;
+                h.t += dt / 0.6;
+                const k = Math.min(1, h.t);
+                x.x = h.from + (h.base.x - h.from) * k;
+                x.y = GROUND_Y + Math.sin(k * Math.PI) * 260 + k * 150;
+                if (k >= 1) { x.hop = null; x.below = h.base; x.state = 'reach'; }
+            } else if (x.below) {
+                x.x = x.below.x; x.y = x.below.y + 150;
+                if (!x.below.alive && x.alive) { x.below = null; x.y = GROUND_Y; x.state = 'stalk'; }
+            } else if (x.state === 'walk' || x.state === 'stalk' || (x.isLizard && x.alive && !x.flying && Math.abs(x.tx - x.x) > 4)) {
                 const dir = Math.sign(x.tx - x.x);
-                if (Math.abs(x.tx - x.x) > 4) { x.x += dir * 260 * dt; x.face = dir; if (x.state !== 'shake') x.state = 'walk'; }
+                const sp = x.state === 'stalk' ? 120 : 260;
+                if (Math.abs(x.tx - x.x) > 4) { x.x += dir * sp * dt; x.face = dir; if (x.state !== 'shake') x.state = x.isLizard ? 'stalk' : 'walk'; }
                 else if (x.state === 'walk') x.state = x.isLizard ? 'hiss' : 'stand';
+                else if (x.state === 'stalk') { x.state = 'look'; x.face = Math.sign(c.x - x.x) || 1; }
             }
             if (x.flying) {
                 x.vy -= 2000 * dt; x.x += x.vx * dt; x.y += x.vy * dt;
-                if (x.y <= GROUND_Y) { x.y = GROUND_Y; x.flying = false; x.tx = x.x; x.state = 'hiss'; m.rotation.z = 0; }
+                if (x.y <= GROUND_Y) { x.y = GROUND_Y; x.flying = false; x.tx = x.x; x.state = 'stalk'; m.rotation.z = 0; }
                 else m.rotation.z += x.spin * dt;
             }
             if (!x.alive) {
@@ -203,12 +383,11 @@ export class ActionScene {
                 if (x.alive) mm.rotation.y = face > 0 ? FACE_RIGHT : FACE_LEFT;
             }
             if (x.state === 'shake') m.position.x += Math.sin(t * 80) * 3;
-            const st = x.state === 'stand' ? 'stand' : x.state;
-            m.userData.update(dt, st === 'stand' ? 'idle' : st);
+            m.userData.update(dt, x.state === 'stand' ? 'idle' : x.state);
         }
 
-        // tennis-ball barrage
-        if (this.barrage && this.barrage.count < 22 && t >= 9.6 + this.barrage.next) {
+        // tennis-ball barrage (part B)
+        if (this.barrage && this.barrage.count < 22 && t >= this.barrage.start + this.barrage.next) {
             this.barrage.next += 0.12;
             this.barrage.count++;
             const targets = this.actors.filter(x => x.alive && x.isLizard);
@@ -216,12 +395,11 @@ export class ActionScene {
             const mesh = buildTennisBall(16);
             mesh.position.set(tx + 200, 900 + Math.random() * 300, (Math.random() - 0.5) * 160);
             this.group.add(mesh);
-            this.balls.push({ mesh, vx: -160, vy: -500, bounces: 0, life: 0, fuse: 1 + Math.floor(Math.random() * 2) });
+            this.balls.push({ mesh, vx: -160, vy: -500, bounces: 0, fuse: 1 + Math.floor(Math.random() * 2) });
             if (this.barrage.count % 3 === 0) sfx.thwack();
         }
         for (const b of this.balls) {
             if (b.dead) continue;
-            b.life += dt;
             b.vy -= 1800 * dt;
             b.mesh.position.x += b.vx * dt;
             b.mesh.position.y += b.vy * dt;
@@ -237,12 +415,10 @@ export class ActionScene {
         }
         for (const f of this.flashes) {
             f.t += dt;
-            const s = 30 + f.t * 900;
-            f.mesh.scale.setScalar(s);
+            f.mesh.scale.setScalar(30 + f.t * 900);
             f.mesh.material.opacity = Math.max(0, 0.9 - f.t * 2.2);
             if (f.mesh.material.opacity <= 0) f.mesh.visible = false;
         }
-        if (t > 12.6) this.api.setCameraTarget(new THREE.Vector3(0, -120, this.api.D * 0.72), new THREE.Vector3(0, -230, 0));
-        if (t >= ACTION_LENGTH) this.finish();
+        if (t >= this.length) this.finish();
     }
 }

@@ -112,7 +112,8 @@ export function Rod(parent, color, r, a, b) {
 }
 // Flat textured decal (no outline)
 export function Decal(parent, tex, w, h, x, y, z, opts) {
-    const mat = noOutline(new THREE.MeshBasicMaterial(Object.assign({ map: tex, transparent: true, alphaTest: 0.05 }, opts || {})));
+    // lit (toon) so decals darken at night like everything else
+    const mat = noOutline(new THREE.MeshToonMaterial(Object.assign({ map: tex, transparent: true, alphaTest: 0.05, gradientMap: grad() }, opts || {})));
     const geo = cgeo(`pl${r1(w)}_${r1(h)}`, () => new THREE.PlaneGeometry(w, h));
     return mk(geo, mat, parent, x, y, z);
 }

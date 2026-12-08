@@ -7,7 +7,7 @@
     <link rel="icon" href="assets/icon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Monofett&family=VT323&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Monofett&family=VT323&family=Lilita+One&family=Rubik:wght@800&family=Bungee&family=Patrick+Hand&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="styles.css">
     <script type="importmap">
         { "imports": { "three": "./vendor/three.module.js" } }
@@ -30,6 +30,7 @@
             <button class="ui-box menu-btn" id="dev-start-btn">DEV MODE</button>
             <button class="ui-box menu-btn" id="controls-start-btn">CONTROLS</button>
             <button class="ui-box menu-btn" id="score-btn">HIGHSCORE</button>
+            <button class="ui-box menu-btn" id="music-btn">MUSIC: ON</button>
             <button class="ui-box menu-btn" id="login-btn" style="background: #E4A082; border-color: #BA5851; color: #BA5851;">CONNECT GOOGLE</button>
         </div>
     </div>
@@ -56,9 +57,10 @@
     <div id="controls-menu" class="menu-overlay" style="display: none;">
         <div class="menu-title">CONTROLS</div>
         <div class="ui-box" style="font-size: 32px; padding: 25px; margin-bottom: 25px; line-height: 1.6;">
-            W / UP / SPACE / RIGHT-TAP - Jump<br>
+            W / UP / SPACE / RIGHT-TAP - Jump (Bella: double jump)<br>
             A / S / D / ARROWS / LEFT-DRAG - Move / Drop<br>
-            SHIFT / RIGHT-SWIPE-UP - Dash<br>
+            SHIFT / RIGHT-SWIPE-UP - Dash (Bella: shout)<br>
+            M - Music on/off<br>
             ESC - Pause / Back
         </div>
         <button class="ui-box menu-btn" id="controls-back-btn">BACK</button>
@@ -93,6 +95,14 @@
             <button class="ui-box menu-btn dev-enemy-btn" data-enemy="lizard0">lizard0</button>
             <button class="ui-box menu-btn dev-enemy-btn" data-enemy="lizard3">lizard3</button>
             <button class="ui-box menu-btn dev-enemy-btn" data-enemy="lizardbike1">lizardbike1</button>
+            <button class="ui-box menu-btn dev-enemy-btn" data-enemy="drone1f">drone1f</button>
+            <button class="ui-box menu-btn dev-enemy-btn" data-enemy="drone1g">drone1g</button>
+            <button class="ui-box menu-btn dev-enemy-btn" data-enemy="drone1h">drone1h</button>
+            <button class="ui-box menu-btn dev-enemy-btn" data-enemy="drone1i">drone1i</button>
+            <button class="ui-box menu-btn dev-enemy-btn" data-enemy="drone1j">drone1j</button>
+            <button class="ui-box menu-btn dev-enemy-btn" data-enemy="stalker">stalkers</button>
+            <button class="ui-box menu-btn dev-enemy-btn" data-enemy="truck">ramp truck</button>
+            <button class="ui-box menu-btn" id="dev-hero-btn">HERO: CORGI</button>
         </div>
         <div style="display:flex; gap: 10px;">
             <button class="ui-box menu-btn" id="viewer-btn" style="background: #598B7C; border-color: #679481; color: #F7E3A9;">MODEL VIEWER</button>
@@ -155,7 +165,6 @@
     <pre id="crash-box"></pre>
 </div>
 
-<audio id="bgm" src="assets/turbo_zig_zag.mp3" loop></audio>
 
 <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-auth-compat.js"></script>

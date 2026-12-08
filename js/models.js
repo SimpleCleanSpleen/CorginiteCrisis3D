@@ -116,20 +116,24 @@ export function buildCorgi() {
             case 'walk':
                 swingAmp = 0.75; bob = Math.abs(Math.sin(t * 14)) * 4; stream = 0.55; capeAmp = 4; earBack = 0.2;
                 break;
+            // in the air every leg trails back behind the corgi, superhero style
             case 'jump':
-                pitch = 0.22; fl = -1.0; bl = 1.0; stream = 0.9; capeAmp = 6; earBack = 0.5;
+                pitch = 0.12; fl = -1.35; bl = -1.25; stream = 0.95; capeAmp = 6; earBack = 0.6;
+                swingAmp = 0.08;
                 break;
             case 'dive':
-                pitch = -0.55; fl = -1.3; bl = 0.6; stream = 1.0; capeAmp = 7; earBack = 0.8;
+                pitch = -0.45; fl = -1.45; bl = -1.35; stream = 1.0; capeAmp = 7; earBack = 0.9;
+                swingAmp = 0.06;
                 break;
             case 'dash':
-                pitch = 0; fl = -1.4; bl = 1.3; stretch = 1.15; stream = 1.0; capeAmp = 3; earBack = 1;
+                pitch = 0; fl = -1.5; bl = -1.45; stretch = 1.15; stream = 1.0; capeAmp = 3; earBack = 1;
                 break;
             case 'fall':
-                pitch = -0.1; fl = -0.4; bl = 0.4; stream = 0.7; capeAmp = 5;
+                pitch = -0.08; fl = -1.25; bl = -1.15; stream = 0.8; capeAmp = 5; earBack = 0.4;
+                swingAmp = 0.1;
                 break;
             case 'bite':
-                pitch = -0.2; fl = -0.8; bl = 0.8; stream = 0.8; capeAmp = 6; earBack = 0.6;
+                pitch = -0.2; fl = -1.2; bl = -1.1; stream = 0.8; capeAmp = 6; earBack = 0.6;
                 break;
             default: // stand / idle
                 bob = Math.sin(t * 3) * 1.2; stream = 0.2; capeAmp = 2.5;
@@ -166,13 +170,23 @@ export function buildCorgi() {
 // ---------------------------------------------------------------- DRONES
 // Built in final pixel units with origin at the TOP-CENTER of its gameplay box.
 // bodyTop: distance from box top to the deck the corgi stands on.
+// Variants: a-e (original decals), f siren, g hexacopter, h claw, i spy-camera, j parcel hauler
+const DRONE_STYLE = {
+    f: { body: 0xEDE6D2, stripe: 0x3E4F7A },
+    g: { body: 0xCFE0C8, stripe: 0x5E8C7C, arms: 6 },
+    h: { body: 0xF3E2AE, stripe: 0x8D4645 },
+    i: { body: 0xB8B4AC, stripe: 0x3A2222 },
+    j: { body: 0xC9A06A, stripe: 0xE8D8A8 },
+};
 function buildDroneCore(parent, variant, bodyTop) {
     const g = G(parent, 0, -bodyTop, 0);
     const BW = 112, BH = 56, BD = 70;
-    B(g, PAL.droneCream, BW, BH, BD, 0, -BH / 2, 0);
-    B(g, PAL.droneRed, BW + 1.5, 7, BD + 1.5, 0, -BH + 14, 0);
-    const dt = droneDecalTex(variant);
-    Decal(g, dt, 58, 42, -22, -BH / 2 + 3, BD / 2 + 0.9);
+    const sty = DRONE_STYLE[variant] || { body: PAL.droneCream, stripe: PAL.droneRed };
+    const extras = { lights: [], claw: null, eye: null };
+    B(g, sty.body, BW, BH, BD, 0, -BH / 2, 0);
+    B(g, sty.stripe, BW + 1.5, 7, BD + 1.5, 0, -BH + 14, 0);
+    const dt = droneDecalTex(DRONE_STYLE[variant] ? 'a' : variant);
+    if (variant !== 'i') Decal(g, dt, 58, 42, -22, -BH / 2 + 3, BD / 2 + 0.9);
     const sideDecal = Decal(g, dt, 50, 37, -BW / 2 - 0.9, -BH / 2 + 3, 0);
     sideDecal.rotation.y = -Math.PI / 2;
     if (variant === 'c') { // tied up with straps
@@ -181,15 +195,51 @@ function buildDroneCore(parent, variant, bodyTop) {
         B(g, strap, BW + 3, 6, BD + 3, 0, -BH / 2 - 4, 0);
         const x1 = B(g, strap, 6, 70, 2, -22, -BH / 2, BD / 2 + 1.5); x1.rotation.z = 0.7;
         const x2 = B(g, strap, 6, 70, 2, -22, -BH / 2, BD / 2 + 1.5); x2.rotation.z = -0.7;
+    } else if (variant === 'f') { // siren light bar on the front edge
+        B(g, 0x3A2A2A, 40, 5, 12, -30, 2, 22);
+        const red = toon(0xE0453A, { emissive: 0xE0453A, emissiveIntensity: 0.2, unique: true });
+        const blue = toon(0x4A7AD9, { emissive: 0x4A7AD9, emissiveIntensity: 0.2, unique: true });
+        extras.lights.push(S(g, red, 8, 6, 6, -40, 8, 22).material, S(g, blue, 8, 6, 6, -20, 8, 22).material);
+    } else if (variant === 'h') { // grabber claw
+        const claw = G(g, 0, -BH - 2, 0);
+        Rod(claw, 0x6B6B6B, 3, [0, 0, 0], [0, -26, 0]);
+        Cy(claw, 0x6B6B6B, 8, 8, 6, 0, -28, 0);
+        const fingers = [];
+        for (let i = 0; i < 3; i++) {
+            const f = G(claw, 0, -30, 0); f.rotation.y = i * Math.PI * 2 / 3;
+            const seg = G(f, 6, 0, 0);
+            Rod(seg, 0x8A8A8A, 2, [0, 0, 0], [6, -16, 0]);
+            Rod(seg, 0x8A8A8A, 2, [6, -16, 0], [0, -26, 0]);
+            fingers.push(seg);
+        }
+        extras.claw = fingers;
+    } else if (variant === 'i') { // spy camera eye: creepy red pupil
+        Cy(g, 0x2E2A2A, 20, 22, 14, -20, -BH / 2, BD / 2 + 6).rotation.x = Math.PI / 2;
+        S(g, 0xD9E6EE, 15, 15, 6, -20, -BH / 2, BD / 2 + 13);
+        const pupil = toon(0xE0453A, { emissive: 0xE0453A, emissiveIntensity: 0.9, unique: true });
+        extras.eye = S(g, pupil, 6, 6, 3, -20, -BH / 2, BD / 2 + 18);
+        B(g, 0x2E2A2A, 6, 6, 40, 30, 0, 0);
+    } else if (variant === 'j') { // hauling a taped parcel
+        B(g, 0xE8D8A8, BW + 2, 10, BD + 2, 0, -BH / 2, 0);
+        B(g, 0xE8D8A8, 10, BH + 1, BD + 2, 20, -BH / 2, 0);
+        const p = G(g, 0, -BH - 26, 0);
+        B(p, 0xC9A06A, 70, 34, 50, 0, 0, 0);
+        B(p, 0xE8D8A8, 71, 6, 51, 0, 0, 0);
+        Rod(g, 0x6B4B44, 1.5, [-30, -BH, 20], [-30, -BH - 10, 20]);
+        Rod(g, 0x6B4B44, 1.5, [30, -BH, -20], [30, -BH - 10, -20]);
     }
-    // legs
-    for (const [lx, lz] of [[-42, 24], [42, 24], [-42, -24], [42, -24]]) {
-        const l = B(g, PAL.droneCream, 9, 22, 9, lx, -BH - 9, lz);
-        l.rotation.z = lx > 0 ? -0.18 : 0.18;
+    // legs (the parcel and claw drones carry cargo instead)
+    if (variant !== 'j') {
+        for (const [lx, lz] of [[-42, 24], [42, 24], [-42, -24], [42, -24]]) {
+            const l = B(g, sty.body, 9, 22, 9, lx, -BH - 9, lz);
+            l.rotation.z = lx > 0 ? -0.18 : 0.18;
+        }
     }
     // arms + rotors
     const props = [];
-    for (const [ax, az] of [[-1, 1], [1, 1], [-1, -1], [1, -1]]) {
+    const armSpots = [[-1, 1], [1, 1], [-1, -1], [1, -1]];
+    if (sty.arms === 6) armSpots.push([0, 1.6], [0, -1.6]);
+    for (const [ax, az] of armSpots) {
         const sx = ax * 44, sz = az * 26, mx = ax * 80, mz = az * 30;
         Rod(g, PAL.droneTeal, 6, [sx, -6, sz], [mx, 14, mz]);
         B(g, PAL.droneTeal, 14, 26, 14, mx, 10, mz);
@@ -203,10 +253,10 @@ function buildDroneCore(parent, variant, bodyTop) {
         p.rotation.y = Math.random() * 6;
         props.push(p);
     }
-    return { core: g, props };
+    return { core: g, props, extras };
 }
 
-export const DRONE_ASPECT = { a: 0.548, b: 0.548, c: 0.548, d: 0.548, e: 0.548, 3: 1.091, 4: 1.308 };
+export const DRONE_ASPECT = { a: 0.548, b: 0.548, c: 0.548, d: 0.548, e: 0.548, 3: 1.091, 4: 1.308, f: 0.548, g: 0.548, h: 0.548, i: 0.548, j: 0.548 };
 
 export function buildDrone(variant, opts) {
     opts = opts || {};
@@ -218,7 +268,7 @@ export function buildDrone(variant, opts) {
     const H = h / s;
     const bodyTop = variant === 3 ? 0.35 * H - 10 : variant === 4 ? 0.27 * H - 10 : 0.45 * H - 10;
     const decal = (variant === 3 || variant === 4) ? 'a' : variant;
-    const { core, props } = buildDroneCore(rig, decal, bodyTop);
+    const { core, props, extras } = buildDroneCore(rig, decal, bodyTop);
     let swinger = null, hanger = null;
     if (variant === 3) {
         swinger = G(rig, 0, -bodyTop - 70, 0);
@@ -244,6 +294,10 @@ export function buildDrone(variant, opts) {
     root.userData.update = function (dt, state) {
         const spin = state === 'falling' ? 14 : 38;
         for (const p of props) p.rotation.y += spin * dt;
+        const tt = (root.userData.tt = (root.userData.tt || 0) + dt);
+        if (extras.lights.length) { const on = Math.floor(tt * 5) % 2; extras.lights[0].emissiveIntensity = on ? 1.2 : 0.1; extras.lights[1].emissiveIntensity = on ? 0.1 : 1.2; }
+        if (extras.claw) extras.claw.forEach(f => { f.rotation.z = -0.3 + Math.sin(tt * 3) * 0.35; });
+        if (extras.eye) { extras.eye.position.x = -20 + Math.sin(tt * 1.7) * 6; extras.eye.position.y = -28 + Math.sin(tt * 2.3) * 4; }
         if (swinger) {
             const t = (root.userData.t = (root.userData.t || 0) + dt);
             swinger.rotation.z = Math.sin(t * 2.6) * 0.12;
@@ -368,13 +422,21 @@ export function buildHuman(o, opts) {
         S(jaw, lz.belly, 22, 5.5, 11, 12, -3, 0);
         for (let i = 0; i < 4; i++) for (const s of [-1, 1]) { const tt = Co(jaw, 0xFFFFFF, 1.4, 4, 18 + i * 5, 2, s * 8, 5); }
         S(head, PAL.dark, 1.5, 1.5, 1.5, 38, 4, 4); S(head, PAL.dark, 1.5, 1.5, 1.5, 38, 4, -4);
-        const eyeMat = toon(lz.eye, { emissive: lz.eye, emissiveIntensity: 0.35 });
+        const eyeMat = toon(lz.eye, { emissive: lz.eye, emissiveIntensity: 0.9 });
         for (const s of [-1, 1]) {
             S(head, skin, 7, 6, 6, 8, 11, s * 10);
             S(head, eyeMat, 5, 5, 4, 10, 12, s * 12);
             B(head, PAL.dark, 1.6, 7, 2, 13.5, 12, s * 14.5);
         }
         for (let i = 0; i < 5; i++) { const sp = Co(head, lz.spike, 4, 11, -4 - i * 6, 17 - i * 4, 0, 6); sp.rotation.z = 0.5 + i * 0.15; }
+        // forked tongue that flicks out
+        const tongueG = G(head, 30, -6, 0);
+        const tm = toon(0xC9445A);
+        B(tongueG, tm, 16, 2, 3, 8, 0, 0);
+        const f1 = B(tongueG, tm, 7, 1.6, 2.4, 18, 0, 1.8); f1.rotation.y = 0.5;
+        const f2 = B(tongueG, tm, 7, 1.6, 2.4, 18, 0, -1.8); f2.rotation.y = -0.5;
+        tongueG.scale.x = 0.01;
+        head.userData.tongue = tongueG;
         if (o.hat && opts.keepHat) {
             Cy(head, o.hatColor, 19, 16, 9, -2, 18, 0);
         }
@@ -457,12 +519,24 @@ export function buildHuman(o, opts) {
                 knee.rotation.z = -1.45 + Math.cos(pp) * 0.3;
             } else if (state === 'hiss' || state === 'shake') {
                 hip.rotation.z = (i ? -0.25 : 0.25); knee.rotation.z = -0.3;
+            } else if (state === 'stalk') {
+                // slow, crouched creeping walk
+                const sp = t * 5.5 + (i ? Math.PI : 0);
+                hip.rotation.z = 0.35 + Math.sin(sp) * 0.45;
+                knee.rotation.z = -0.75 - Math.max(0, Math.sin(sp + 1.7)) * 0.7;
+            } else if (state === 'leap') {
+                hip.rotation.z = 1.1 + (i ? 0.25 : -0.1); knee.rotation.z = -1.6;
+            } else if (state === 'reach' || state === 'look') {
+                hip.rotation.z = 0.25 + (i ? -0.1 : 0.1); knee.rotation.z = -0.45;
             } else {
                 hip.rotation.z = lerp(hip.rotation.z, 0, 0.2); knee.rotation.z = lerp(knee.rotation.z, 0, 0.2);
             }
         });
         if (state === 'walk') { bob = Math.abs(Math.cos(t * walkSp)) * 3; lean = -0.06; }
         if (state === 'sit') lean = -0.18;
+        if (state === 'stalk') { bob = -12 + Math.abs(Math.cos(t * 5.5)) * 3; lean = -0.42; }
+        if (state === 'reach' || state === 'look') { bob = -8; lean = state === 'reach' ? 0.05 : -0.2; }
+        if (state === 'leap') { bob = -6; lean = -0.5; }
         hips.position.y = 84 + bob;
         torso.rotation.z = lean;
         arms.forEach(({ sh, el, s }, i) => {
@@ -470,15 +544,34 @@ export function buildHuman(o, opts) {
             if (state === 'sit') { sh.rotation.z = 1.05; el.rotation.z = 0.35; sh.rotation.x = 0; return; }
             if (state === 'hiss') { sh.rotation.z = 1.6 + Math.sin(t * 20 + i) * 0.15; el.rotation.z = 0.9; sh.rotation.x = s * -0.2; return; }
             if (state === 'shake') { sh.rotation.z = 0.3 + Math.sin(t * 40 + i) * 0.3; el.rotation.z = 0.5; return; }
+            if (state === 'stalk') { sh.rotation.z = 1.25 + Math.sin(t * 2.7 + i * 1.3) * 0.18; el.rotation.z = 0.75 + Math.sin(t * 3.1 + i) * 0.2; sh.rotation.x = s * -0.15; return; }
+            if (state === 'reach') { sh.rotation.z = 2.5 + Math.sin(t * 4 + i * 2) * 0.25; el.rotation.z = 0.3 + Math.sin(t * 5 + i) * 0.2; sh.rotation.x = s * 0.2; return; }
+            if (state === 'leap') { sh.rotation.z = 2.2; el.rotation.z = 0.4; sh.rotation.x = s * 0.35; return; }
+            if (state === 'look') { sh.rotation.z = 0.9; el.rotation.z = 1.2; return; }
             if (o.prop === 'clipboard' || o.prop === 'parcel') { sh.rotation.z = 0.7; el.rotation.z = 1.2; sh.rotation.x = s * 0.25; return; }
             if (o.prop === 'push') { sh.rotation.z = 1.5 + Math.sin(t * 9) * 0.08; el.rotation.z = 0.1; return; }
             if (o.belly && s < 0 && o.bag) { sh.rotation.z = 0.25; el.rotation.z = 0.9; return; } // holds bag strap
             sh.rotation.z = state === 'walk' ? -Math.sin(t * walkSp + (i ? Math.PI : 0)) * 0.5 : 0;
             el.rotation.z = state === 'walk' ? 0.35 : 0.1;
         });
-        if (propObj) propObj.visible = state !== 'hang' && state !== 'hiss';
+        if (propObj) propObj.visible = !['hang', 'hiss', 'stalk', 'reach', 'leap', 'look'].includes(state);
         head.rotation.z = state === 'shake' ? Math.sin(t * 50) * 0.15 : Math.sin(t * 4) * 0.03;
-        if (jaw) jaw.rotation.z = state === 'hiss' ? -0.45 - Math.sin(t * 25) * 0.1 : -0.1 - Math.max(0, Math.sin(t * 2)) * 0.15;
+        head.rotation.x = 0; head.rotation.y = 0;
+        if (lz && (state === 'stalk' || state === 'reach' || state === 'look')) {
+            // twitchy, unnatural head jerks and a slow tilt
+            const tw = Math.floor(t * 2.2 + st.phase);
+            const r1 = Math.sin(tw * 12.9898) * 43758.5453 % 1;
+            head.rotation.x = Math.sin(t * 0.9 + st.phase) * 0.35 + (r1 > 0.6 ? 0.3 : 0);
+            head.rotation.z = 0.25 + Math.sin(t * 1.3) * 0.08 + (state === 'look' ? 0.2 : 0);
+            if (state === 'look') head.rotation.y = 0.9;
+        }
+        if (head.userData.tongue) {
+            const ph = (t * 1.3 + st.phase) % 2.2;
+            head.userData.tongue.scale.x = ph < 0.35 ? Math.sin(ph / 0.35 * Math.PI) + 0.01 : 0.01;
+        }
+        if (jaw) jaw.rotation.z = state === 'hiss' ? -0.45 - Math.sin(t * 25) * 0.1
+            : (state === 'reach' || state === 'leap') ? -0.5 - Math.sin(t * 8) * 0.08
+            : -0.1 - Math.max(0, Math.sin(t * 2)) * 0.15;
         if (tail) {
             tail.userData.segs.forEach((sg, i) => { sg.rotation.y = Math.sin(t * 4 - i * 0.8) * 0.25; sg.rotation.z = (i ? 0.15 : 0) + Math.sin(t * 3 - i) * 0.05; });
         }
@@ -657,4 +750,153 @@ export function buildBench() {
     B(g, 0xC08066, 90, 20, 5, 0, 46, -10);
     for (const x of [-38, 38]) B(g, 0x4E6E64, 5, 28, 20, x, 14, 0);
     return addOutlines(g);
+}
+
+// ---------------------------------------------------------------- BARKY BELLA (black lab)
+export function buildBella() {
+    const root = new THREE.Group();
+    const rig = G(root);
+    const K = 0x2F2B33, K2 = 0x45404A, PINK = 0xE86A9A;
+    const body = G(rig, 0, 66, 0);
+    S(body, K, 56, 29, 27, 0, 0, 0);
+    S(body, K, 30, 30, 26, 36, 2, 0);
+    S(body, K, 28, 28, 26, -40, 2, 0);
+    const head = G(body, 62, 36, 0);
+    S(head, K, 22, 20, 20, 0, 0, 0);
+    S(head, K2, 20, 12, 13, 22, -6, 0);
+    S(head, 0x161418, 5.5, 4.5, 5.5, 41, -3, 0);
+    S(head, 0x5A2A3A, 10, 4, 8, 24, -14, 0);
+    const tongue = S(head, 0xF07A9A, 6, 2.5, 5, 28, -17, 0);
+    for (const s of [-1, 1]) {
+        S(head, 0xFFF8EA, 4.6, 4.6, 2.4, 12, 6, s * 15);
+        S(head, 0x7A4A2A, 2.8, 3, 1.6, 14, 6, s * 16.6);
+        S(head, 0xFFFFFF, 0.9, 0.9, 0.6, 15.2, 7.4, s * 17.4);
+        // long lashes, because Bella
+        const l = B(head, 0x161418, 1, 4, 1, 12, 11, s * 16); l.rotation.z = -0.4;
+    }
+    const ears = [];
+    for (const s of [-1, 1]) {
+        const eg = G(head, -4, 12, s * 16);
+        S(eg, K, 9, 17, 4, 0, -10, 0);
+        ears.push(eg);
+    }
+    // pink bandana
+    const band = Tor(body, PINK, 17, 3, 50, 16, 0); band.rotation.y = Math.PI / 2; band.rotation.x = 0.35;
+    const kerch = Co(body, PINK, 15, 22, 56, 2, 0, 3); kerch.rotation.z = Math.PI; kerch.scale.z = 1.4;
+    S(body, 0xFFF0F6, 3, 3, 2, 57, 2, 4.5);
+    const legs = [];
+    for (const [lx, lz, front] of [[36, 13, 1], [36, -13, 1], [-38, 13, 0], [-38, -13, 0]]) {
+        const p = G(body, lx, -18, lz);
+        Cap(p, K, 8.5, 16, 0, -12, 0);
+        const knee = G(p, 0, -24, 0);
+        Cap(knee, K, 7, 14, 0, -10, 0);
+        S(knee, K2, 9, 5, 9, 3, -22, 0);
+        p.userData = { front, side: lz > 0 ? 1 : -1, knee };
+        legs.push(p);
+    }
+    const tail = G(body, -64, 12, 0);
+    const tc = Co(tail, K, 7, 48, 0, 22, 0); 
+    tail.rotation.z = Math.PI / 2 - 0.5;
+    fitBottom(root, rig, 165, 120);
+    const st = { t: 0, pitch: 0, legF: 0, legB: 0, swing: 0, knee: 0 };
+    root.userData.update = function (dt, state) {
+        st.t += dt;
+        const t = st.t, k = Math.min(1, dt * 12);
+        let pitch = 0, fl = 0, bl = 0, swing = 0, knee = 0, bob = 0;
+        switch (state) {
+            case 'walk': swing = 0.7; bob = Math.abs(Math.sin(t * 12)) * 4; break;
+            case 'jump': case 'flip': pitch = 0.15; fl = -1.2; bl = 0.9; knee = 1.0; break;
+            case 'fall': pitch = -0.1; fl = -0.6; bl = 0.6; knee = 0.5; break;
+            case 'dive': pitch = -0.45; fl = -1.3; bl = -1.0; break;
+            case 'shout': pitch = -0.08; bob = Math.sin(t * 30) * 1.5; break;
+            default: bob = Math.sin(t * 3) * 1.2;
+        }
+        st.pitch += (pitch - st.pitch) * k; st.legF += (fl - st.legF) * k; st.legB += (bl - st.legB) * k;
+        st.swing += (swing - st.swing) * k; st.knee += (knee - st.knee) * k;
+        body.rotation.z = st.pitch;
+        body.position.y = 66 + bob;
+        for (const p of legs) {
+            const ph = (p.userData.front ? 0 : Math.PI) + (p.userData.side > 0 ? 0 : Math.PI * 0.85);
+            p.rotation.z = (p.userData.front ? st.legF : st.legB) + Math.sin(t * 12 + ph) * st.swing;
+            p.userData.knee.rotation.z = (p.userData.front ? -1 : 1) * st.knee + (st.swing ? -Math.max(0, Math.sin(t * 12 + ph + 1.6)) * 0.6 : 0);
+        }
+        head.rotation.z = state === 'shout' ? 0.25 : Math.sin(t * 2) * 0.05;
+        for (const e of ears) e.rotation.z = state === 'walk' ? Math.sin(t * 12) * 0.2 : (state === 'jump' || state === 'flip' || state === 'fall') ? 0.9 : 0.05;
+        tail.rotation.y = Math.sin(t * (state === 'walk' ? 14 : 8)) * 0.5;
+        tongue.position.y = -17 + Math.sin(t * 14) * 0.8;
+    };
+    root.userData.update(0.016, 'stand');
+    addOutlines(root);
+    return root;
+}
+
+// ---------------------------------------------------------------- RAMP MAIL TRUCK (faces -x)
+export const TRUCK = { bodyW: 320, h: 196, rampLen: 190, roofY: 176 };
+export function buildMailTruck(lizard) {
+    const root = new THREE.Group();
+    const CR = 0xF3E2AE, TE = PAL.postTeal;
+    // cab at the front (-x)
+    B(root, CR, 84, 120, 118, -118, 76, 0);
+    const hood = B(root, CR, 46, 54, 112, -176, 46, 0);
+    B(root, 0x3F8A78, 6, 44, 96, -160, 108, 0).rotation.z = -0.25;
+    B(root, 0x3F8A78, 44, 34, 2, -114, 104, 59.5);
+    B(root, 0x2E2A2A, 6, 26, 90, -199.5, 40, 0);
+    S(root, 0xF4D86A, 3, 7, 9, -200, 58, 40); S(root, 0xF4D86A, 3, 7, 9, -200, 58, -40);
+    if (lizard) S(root, 0x6E9F5A, 14, 14, 12, -112, 112, 24); // a scaly driver
+    // cargo box with stripe and logos
+    B(root, CR, 236, 158, 122, 44, 97, 0);
+    B(root, TE, 238, 14, 124, 44, 60, 0);
+    B(root, PAL.droneRed, 238, 5, 124, 44, 72, 0);
+    const lg = Decal(root, lizardLogoTex(), 90, 64, 30, 118, 61.5);
+    // ramp off the back, rising to the roof
+    const rp = G(root, 162, 0, 0);
+    const len = Math.hypot(TRUCK.rampLen, TRUCK.roofY);
+    const ang = Math.atan2(TRUCK.roofY, TRUCK.rampLen);
+    const ramp = B(rp, 0x9A9AA0, len, 8, 96, TRUCK.rampLen / 2, TRUCK.roofY / 2, 0);
+    ramp.rotation.z = -ang;
+    for (let i = 1; i < 5; i++) {
+        const fx = TRUCK.rampLen * i / 5, fy = TRUCK.roofY * (1 - i / 5);
+        const chev = B(rp, 0xF4D86A, 10, 2, 90, fx, fy + 5, 0); chev.rotation.z = -ang;
+    }
+    Rod(rp, 0x6B6B6B, 4, [60, 0, 40], [60, TRUCK.roofY * 0.68, 40]);
+    Rod(rp, 0x6B6B6B, 4, [60, 0, -40], [60, TRUCK.roofY * 0.68, -40]);
+    const wheels = [];
+    for (const wx of [-130, 100]) for (const wz of [58, -58]) {
+        const w = G(root, wx, 26, wz);
+        const t = Cy(w, 0x2E2A2A, 26, 26, 16, 0, 0, 0, 18); t.rotation.x = Math.PI / 2;
+        const h = Cy(w, 0xE8D8C0, 12, 12, 17, 0, 0, 0, 12); h.rotation.x = Math.PI / 2;
+        wheels.push(w);
+    }
+    root.userData.update = (dt) => {
+        for (const w of wheels) w.rotation.z += dt * 10;
+        root.userData.t = (root.userData.t || 0) + dt;
+    };
+    addOutlines(root);
+    return root;
+}
+
+// ---------------------------------------------------------------- SPEECH BUBBLE (Bella's shout)
+const bubbleCache = new Map();
+export function bubbleTexture(word) {
+    if (bubbleCache.has(word)) return bubbleCache.get(word);
+    const c = document.createElement('canvas');
+    c.width = 320; c.height = 200;
+    const g = c.getContext('2d');
+    g.fillStyle = '#FFF8FC'; g.strokeStyle = '#8D4645'; g.lineWidth = 10;
+    const r = 40, x = 10, y = 10, w = 300, h = 140;
+    g.beginPath();
+    g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+    g.lineTo(80, y + h); g.lineTo(40, 192); g.lineTo(58, y + h);
+    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+    g.fill(); g.stroke();
+    let size = 86;
+    g.font = `${size}px "Lilita One"`;
+    while (g.measureText(word).width > w - 40) { size -= 4; g.font = `${size}px "Lilita One"`; }
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.lineWidth = 8; g.strokeStyle = '#8D4645'; g.strokeText(word, x + w / 2, y + h / 2 + 4);
+    g.fillStyle = '#E86A9A'; g.fillText(word, x + w / 2, y + h / 2 + 4);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    bubbleCache.set(word, t);
+    return t;
 }
