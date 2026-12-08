@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { toon, noOutline, G, S, B, Cy, Co, shade, addOutlines } from './toon.js';
 import { skyTex, roadTex, sidewalkTex, facadeTex, FACADE_COUNT, glowTex } from './textures.js';
 import { buildStreetLamp, buildMailbox, buildHydrant, buildTree, buildBench } from './models.js';
-import { LANDMARKS, FONTS, glowMats, animated, preloadImages } from './buildings3d.js';
+import { LANDMARKS, FONTS, glowMats, animated, preloadImages, nightOnly, BACKDROP_FRONT, BACKDROP_MID, BACKDROP_FAR } from './buildings3d.js';
 
 export const GROUND_Y = -420;      // world y of the street the characters stand on
 const SIDEWALK_Y = GROUND_Y + 10;
@@ -34,6 +34,16 @@ export class World {
         try { await Promise.all(FONTS.map(f => document.fonts.load(f))); } catch (e) { /* fall back to default fonts */ }
         await preloadImages();
         this.landmarks = {};
+        this.backdrops = {};
+        const share = (proto) => proto.traverse(o => {
+            if (o.geometry) o.geometry.userData.shared = true;
+            if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { m.userData.cached = true; });
+        });
+        for (const L of [...BACKDROP_FRONT, ...BACKDROP_MID, ...BACKDROP_FAR]) {
+            const proto = L.build();
+            share(proto);
+            this.backdrops[L.id] = proto;
+        }
         for (const L of LANDMARKS) {
             const proto = L.build();
             // clones share this prototype's GPU resources, so never dispose them
@@ -53,6 +63,7 @@ export class World {
             gm.mat.emissive.setHex(night ? 0xffffff : 0x000000);
             gm.mat.emissiveIntensity = night ? gm.intensity : 0;
         }
+        for (const o of nightOnly) o.visible = this.theme === 'night';
     }
 
     lights() {
@@ -142,8 +153,15 @@ export class World {
         this.rows = [
             { z: -300, items: [], gap: [140, 420], make: () => self.makeProp() },
             { z: -500, items: [], gap: [14, 60], make: () => self.makeFeature() },
-            { z: -1050, items: [], gap: [0, 40], make: () => self.makeGeneric(rand(200, 360), rand(380, 720), 260) },
-            { z: -1800, items: [], gap: [0, 30], make: () => self.makeGeneric(rand(260, 460), rand(480, 980), 320) },
+            { z: -1050, items: [], gap: [0, 40], make: () => Math.random() < 0.45 ? self.makeBackdrop(BACKDROP_MID, 'mid') : self.makeGeneric(rand(200, 360), rand(380, 720), 260) },
+            { z: -1800, items: [], gap: [0, 30], make: () => {
+                // the Unca G billboard tower: roughly one per screen-width
+                self.sinceFar = (self.sinceFar || 0);
+                if (self.sinceFar > 2600 && Math.random() < 0.5) { self.sinceFar = 0; return self.makeBackdrop(BACKDROP_FAR, 'far'); }
+                const g = self.makeGeneric(rand(260, 460), rand(480, 900), 320);
+                self.sinceFar += g.userData.width;
+                return g;
+            } },
             { z: -3200, items: [], gap: [0, 10], make: () => self.makeGeneric(rand(380, 620), rand(600, 1300), 360, true) },
         ];
         for (const row of this.rows) this.fillRow(row, true);
@@ -168,8 +186,8 @@ export class World {
     makeFeature() {
         const ids = Object.keys(this.landmarks || {});
         if (!ids.length) return this.makeGeneric(300, 400, 200);
-        // occasionally a generic building between the landmarks
-        if (Math.random() < 0.18) return this.makeGeneric(rand(180, 260), rand(300, 420), 160, false);
+        // between the landmarks: the original game's little shops, or a generic building
+        if (Math.random() < 0.4) return Math.random() < 0.75 ? this.makeBackdrop(BACKDROP_FRONT, 'front') : this.makeGeneric(rand(180, 260), rand(300, 420), 160, false);
         let id;
         do { id = pick(ids); } while (ids.length > 2 && this.lastTiles.includes(id));
         this.lastTiles.push(id); if (this.lastTiles.length > 2) this.lastTiles.shift();
@@ -177,6 +195,20 @@ export class World {
         const g = proto.clone(true);
         g.position.set(0, SIDEWALK_Y, 0);
         const holder = new THREE.Group();
+        holder.add(g);
+        holder.userData.width = proto.userData.width;
+        return holder;
+    }
+
+    makeBackdrop(list, key) {
+        this.lastBackdrop = this.lastBackdrop || {};
+        let L;
+        do { L = pick(list); } while (list.length > 1 && L.id === this.lastBackdrop[key]);
+        this.lastBackdrop[key] = L.id;
+        const proto = this.backdrops[L.id];
+        const holder = new THREE.Group();
+        const g = proto.clone(true);
+        g.position.set(0, SIDEWALK_Y, 0);
         holder.add(g);
         holder.userData.width = proto.userData.width;
         return holder;

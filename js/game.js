@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { buildCorgi, buildDrone, buildWalker, buildBiker, buildMail, buildBone, buildBella, buildMailTruck, bubbleTexture, TRUCK, DRONE_ASPECT, WALKERS, BIKERS, LIZARD_SKINS } from './models.js';
 import { World, GROUND_Y } from './world.js';
-import { LANDMARKS } from './buildings3d.js';
+import { LANDMARKS, BACKDROP_FRONT, BACKDROP_MID, BACKDROP_FAR } from './buildings3d.js';
 import { ActionScene } from './cutscene.js';
 import { disposeModel, noOutline, GEO, addOutlines } from './toon.js';
 import { blobShadowTex, noiseTex } from './textures.js';
@@ -1288,6 +1288,7 @@ function openViewer() {
             lizardbikers: BIKERS.map((_, i) => () => buildBiker(i, i)),
             pickups: [() => buildMail(), () => buildBone()],
             bld: [() => LANDMARKS[parseInt(params.get('b') || '0', 10)].build()],
+            bg: [...BACKDROP_FRONT, ...BACKDROP_MID, ...BACKDROP_FAR].filter((_, i) => !params.has('b') || i === parseInt(params.get('b'), 10)).map(L => () => L.build()),
             bella: [() => buildBella(), () => buildBella(), () => buildBella()],
             newdrones: ['f', 'g', 'h', 'i', 'j'].map(v => () => buildDrone(v)),
             truck: [() => buildMailTruck(false)],
@@ -1299,7 +1300,7 @@ function openViewer() {
             const holder = new THREE.Group();
             holder.add(m);
             const isDrone = solo === 'drones' || solo === 'newdrones';
-            holder.position.set((i - (list.length - 1) / 2) * sp, isDrone ? 150 : solo === 'bld' ? -330 : -150, 0);
+            holder.position.set((i - (list.length - 1) / 2) * sp, isDrone ? 150 : (solo === 'bld' || solo === 'bg') ? -330 : -150, 0);
             if (solo === 'corgi') m.scale.setScalar(2.2);
             if (solo === 'pickups') m.scale.setScalar(3);
             viewer.group.add(holder);

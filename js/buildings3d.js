@@ -474,3 +474,212 @@ export const LANDMARKS = [
     { id: 'megs', build: buildMegs },
 ];
 export const FONTS = ['100px "Lilita One"', '800 100px Rubik', '100px Bungee', 'bold 100px "Patrick Hand"', '100px VT323'];
+
+// ============================================================ BACKGROUND CITY (from the original 2D layers)
+export const nightOnly = [];   // objects shown only after dark (searchlight beam)
+function windowGrid(g, cols, rows, x0, y0, dx, dy, w, h, color, glowEvery) {
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const lit = glowEvery && ((r * 7 + c * 3) % glowEvery === 0);
+        glass(g, w, h, x0 + c * dx, y0 + r * dy, 2, color || 0x6E9A8C, lit ? 0.55 : 0);
+    }
+}
+function waterTower(g, x, y, z, s) {
+    const wt = G(g, x, y, z); wt.scale.setScalar(s || 1);
+    for (const [lx, lz] of [[-20, -20], [20, -20], [-20, 20], [20, 20]]) B(wt, 0x6B4B44, 5, 44, 5, lx, 22, lz);
+    Rod(wt, 0x6B4B44, 2, [-20, 6, 20], [20, 40, 20]); Rod(wt, 0x6B4B44, 2, [20, 6, 20], [-20, 40, 20]);
+    Cy(wt, 0xA8746A, 30, 30, 52, 0, 70, 0);
+    for (let i = 0; i < 3; i++) Cy(wt, 0x8D5A4E, 31, 31, 2, 0, 54 + i * 14, 0);
+    Co(wt, 0x8D4645, 34, 26, 0, 109, 0);
+    return wt;
+}
+function vertSign(parent, word, x, y, z, w, h, opts) {
+    opts = opts || {};
+    const tex = canvasTex(160, 160 * h / w | 0, (c, cw, ch) => {
+        frame(c, cw, ch, opts.bg || '#F6E3AA', OUT, 12);
+        let y0 = 40;
+        if (opts.icon) { opts.icon(c, cw / 2, 46); y0 = 110; }
+        const step = (ch - y0 - 20) / word.length;
+        [...word].forEach((L, i) => text(c, L, cw / 2, y0 + step * (i + 0.5), cw - 40, Math.min(step * 0.95, 110), opts.font || '{s}px "Lilita One"', opts.color || OUT));
+    });
+    return panel(parent, w, h, 8, BROWN, tex, x, y, z);
+}
+
+// ---- front row extras (small shops)
+export function buildCharlotte() {
+    const W = 220, H = 330, g = new THREE.Group();
+    B(g, 0xD0624F, W, H, 180, 0, H / 2, -90);
+    roofCornice(g, W, 180, H, 0x8D4645);
+    windowGrid(g, 2, 3, -70, 120, 56, 70, 34, 48, 0x5E8C7C, 3);
+    B(g, 0xE8D8C0, 60, 90, 4, -60, 45, 1); glass(g, 50, 80, -60, 45, 3, 0xD9B48E);
+    vertSign(g, 'CHARLOTTE', 70, 175, 30, 40, 260, { icon: (c, x, y) => { c.fillStyle = '#F4D86A'; c.beginPath(); c.arc(x, y, 34, 0, 7); c.fill(); c.fillStyle = OUT; c.fillRect(x - 13, y - 10, 6, 10); c.fillRect(x + 7, y - 10, 6, 10); c.lineWidth = 5; c.strokeStyle = OUT; c.beginPath(); c.arc(x, y + 2, 18, 0.3, Math.PI - 0.3); c.stroke(); }, color: '#C9645A' });
+    g.userData.width = W;
+    return addOutlines(g);
+}
+export function buildSugarSash() {
+    const W = 220, H = 230, g = new THREE.Group();
+    B(g, 0xF2BB7E, W, H, 170, 0, H / 2, -85);
+    roofCornice(g, W, 170, H, 0xC98A5E);
+    const sign = canvasTex(512, 112, (c, w, h) => { frame(c, w, h, '#F6E3AA', OUT, 10); text(c, 'SUGAR + SASH', w / 2, h / 2 + 4, w - 40, 70, '{s}px "Lilita One"', OUT); });
+    panel(g, 170, 36, 8, BROWN, sign, 0, H - 60, 6);
+    // striped awning
+    const aw = canvasTex(256, 64, (c, w, h) => { for (let i = 0; i < 8; i++) { c.fillStyle = i % 2 ? '#F6E3AA' : '#8D4645'; c.fillRect(i * 32, 0, 32, h); } });
+    const a = panel(g, 140, 10, 46, BROWN, aw, 0, 120, 24); a.rotation.x = 0.4;
+    glass(g, 70, 80, -32, 62, 2, 0xD9B48E, 0.6);
+    B(g, 0x8D4645, 40, 96, 4, 48, 48, 2);
+    g.userData.width = W;
+    return addOutlines(g);
+}
+export function buildCorgBlock() {
+    const W = 260, H = 360, g = new THREE.Group();
+    B(g, 0xB9C3A0, W, H, 180, 0, H / 2, -90);
+    roofCornice(g, W, 180, H, 0x8D7A5E);
+    windowGrid(g, 3, 3, -80, 130, 62, 72, 44, 52, 0x5E8C7C, 4);
+    glass(g, 100, 90, -50, 50, 2, 0x5E8C7C);
+    vertSign(g, 'CORG', -112, 200, 40, 50, 210, { bg: '#F4D86A' });
+    // round coffee-cup sign on a bracket
+    const cup = canvasTex(200, 200, (c, w, h) => {
+        c.fillStyle = '#F6E3AA'; c.strokeStyle = OUT; c.lineWidth = 14; c.beginPath(); c.arc(100, 100, 88, 0, 7); c.fill(); c.stroke();
+        c.lineWidth = 9; c.beginPath(); c.arc(100, 100, 66, 0, 7); c.stroke();
+        c.fillStyle = OUT; c.fillRect(62, 90, 66, 44); c.beginPath(); c.arc(132, 106, 14, -1.4, 1.4); c.stroke();
+        c.fillRect(54, 136, 92, 7); for (const x of [78, 96]) { c.beginPath(); c.moveTo(x, 80); c.quadraticCurveTo(x + 8, 66, x, 54); c.stroke(); }
+    });
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(34, 34, 6, 28), [toon(BROWN), ttoon(cup), toon(BROWN)]);
+    disc.rotation.x = Math.PI / 2;
+    disc.position.set(110, 220, 46); g.add(disc);
+    Rod(g, BROWN, 2.5, [110, 258, 0], [110, 258, 46]);
+    g.userData.width = W;
+    return addOutlines(g);
+}
+export function buildLunaBirb() {
+    const W = 280, g = new THREE.Group();
+    // yellow building behind with the BIRB sign
+    B(g, 0xF0D088, W, 420, 160, 10, 210, -140);
+    roofCornice(g, W, 160, 420, 0xA86259);
+    const birb = canvasTex(320, 160, (c, w, h) => { frame(c, w, h, '#E99467', OUT, 10); text(c, 'BiRB', w / 2, h / 2 + 6, w - 40, 110, 'bold {s}px "Patrick Hand"', OUT); });
+    panel(g, 110, 54, 6, BROWN, birb, 10, 350, -58);
+    // red brick front with the LUNA graffiti
+    const H = 300;
+    B(g, 0xD96E5A, W - 30, H, 120, 0, H / 2, -60);
+    roofCornice(g, W - 30, 120, H, 0x8D4645);
+    for (let r = 0; r < 2; r++) for (let c = 0; c < 3; c++) { glass(g, 26, 56, -96 + c * 40, 200 - r * 76, 2, 0x5E8C7C, (r + c) % 3 === 0 ? 0.5 : 0); B(g, 0xE8D8C0, 34, 4, 6, -96 + c * 40, 230 - r * 76, 3); }
+    const luna = canvasTex(256, 300, (c, w, h) => {
+        c.fillStyle = 'rgba(0,0,0,0)'; c.clearRect(0, 0, w, h);
+        c.save(); c.translate(130, 70); c.rotate(-0.45);
+        text(c, 'LUNA', 0, 0, 220, 86, 'bold {s}px "Patrick Hand"', '#3F7D69', '#2F5D4F', 3); c.restore();
+        c.strokeStyle = '#3F7D69'; c.lineWidth = 6; for (let i = 0; i < 3; i++) { c.beginPath(); c.moveTo(170 + i * 12, 110); c.lineTo(200 + i * 12, 96); c.stroke(); }
+        c.fillStyle = '#F4D86A'; c.strokeStyle = OUT; c.lineWidth = 5; c.beginPath(); c.ellipse(90, 210, 34, 40, 0, 0, 7); c.fill(); c.stroke();
+        c.fillStyle = OUT; c.beginPath(); c.arc(80, 200, 5, 0, 7); c.fill();
+        c.fillStyle = '#E99467'; c.beginPath(); c.moveTo(120, 206); c.lineTo(146, 196); c.lineTo(124, 222); c.fill();
+    });
+    const lp = new THREE.Mesh(new THREE.PlaneGeometry(110, 130), noOutline(ttoon(luna, { transparent: true, alphaTest: 0.3 })));
+    lp.position.set(72, 120, 1); g.add(lp);
+    B(g, 0xE8C8A0, 90, 70, 4, -60, 35, 1);
+    g.userData.width = W;
+    return addOutlines(g);
+}
+
+// ---- middle row
+export function buildGotMilk() {
+    const W = 260, H = 560, g = new THREE.Group();
+    B(g, 0xF2BB7E, W, H, 220, 0, H / 2, -110);
+    roofCornice(g, W, 220, H, 0x8D4645);
+    const sign = canvasTex(300, 220, (c, w, h) => { frame(c, w, h, '#FFF8EA', OUT, 12); text(c, 'GOT', w / 2, 72, w - 50, 92, 'bold {s}px "Patrick Hand"', OUT); text(c, 'MILK', w / 2, 158, w - 50, 92, 'bold {s}px "Patrick Hand"', OUT); });
+    panel(g, 120, 88, 8, BROWN, sign, -40, H - 110, 6);
+    B(g, 0x6E9A8C, 50, 22, 40, 40, H + 22, -60);
+    waterTower(g, 30, H + 14, -110, 1.2);
+    windowGrid(g, 3, 4, -80, 60, 80, 80, 40, 44, 0xC98A5E, 3);
+    g.userData.width = W;
+    return addOutlines(g);
+}
+export function buildJack() {
+    const W = 300, H = 500, g = new THREE.Group();
+    B(g, 0xC98E70, W, H, 220, 0, H / 2, -110);
+    roofCornice(g, W, 220, H, 0x8D4645);
+    windowGrid(g, 3, 6, -110, 70, 46, 70, 24, 40, 0x5E8C7C, 4);
+    const mural = canvasTex(256, 256, (c, w, h) => {
+        c.clearRect(0, 0, w, h);
+        c.strokeStyle = '#F4D86A'; c.lineWidth = 8; c.beginPath(); c.ellipse(118, 40, 46, 14, -0.1, 0, 7); c.stroke();
+        c.fillStyle = '#F4D86A'; c.strokeStyle = OUT; c.lineWidth = 5; c.beginPath(); c.ellipse(120, 96, 40, 44, 0, 0, 7); c.fill(); c.stroke();
+        c.fillStyle = OUT; c.beginPath(); c.arc(106, 88, 5, 0, 7); c.arc(134, 88, 5, 0, 7); c.fill();
+        c.lineWidth = 5; c.beginPath(); c.arc(120, 102, 16, 0.3, Math.PI - 0.3); c.stroke();
+        c.save(); c.translate(130, 180); c.rotate(-0.15);
+        c.fillStyle = '#F6E3AA'; c.fillRect(-100, -40, 200, 80);
+        text(c, 'JACK', 0, 4, 190, 86, 'bold {s}px "Patrick Hand"', OUT); c.restore();
+    });
+    const mp = new THREE.Mesh(new THREE.PlaneGeometry(130, 130), noOutline(ttoon(mural, { transparent: true, alphaTest: 0.3 })));
+    mp.position.set(70, H - 210, 1); g.add(mp);
+    B(g, 0x6E9A8C, 60, 24, 40, -90, H + 18, -60);
+    g.userData.width = W;
+    return addOutlines(g);
+}
+export function buildDogSignal() {
+    const W = 300, H = 520, g = new THREE.Group();
+    B(g, 0x8FB8A0, W, H, 220, 0, H / 2, -110);
+    for (let r = 0; r < 7; r++) B(g, 0xD8E0B8, W + 2, 14, 222, 0, 40 + r * 70, -110);
+    B(g, 0xE8E4C0, W + 16, 18, 236, 0, H + 9, -110);
+    B(g, 0xE8E4C0, 200, 26, 160, 0, H + 31, -110);
+    // the dog signal searchlight
+    const sl = G(g, 40, H + 44, -90);
+    Cy(sl, 0x6B4B44, 8, 10, 30, 0, 15, 0);
+    const head = G(sl, 0, 40, 0); head.rotation.z = 0.5; head.rotation.x = -0.25;
+    Cy(head, 0x8D4645, 34, 30, 44, 0, 0, 0);
+    const lens = canvasTex(128, 128, (c, w, h) => {
+        c.fillStyle = '#F4D86A'; c.beginPath(); c.arc(64, 64, 62, 0, 7); c.fill();
+        c.fillStyle = '#7A3B3B';   // corgi-head silhouette with big ears
+        c.beginPath(); c.moveTo(28, 92); c.lineTo(34, 30); c.lineTo(52, 56); c.lineTo(76, 56); c.lineTo(94, 30); c.lineTo(100, 92); c.quadraticCurveTo(64, 112, 28, 92); c.fill();
+    });
+    const lensM = new THREE.Mesh(new THREE.CircleGeometry(30, 28), noOutline(new THREE.MeshToonMaterial({ map: lens, emissive: 0xffffff, emissiveMap: lens, emissiveIntensity: 0 })));
+    glowMats.push({ mat: lensM.material, intensity: 1 });
+    lensM.rotation.x = -Math.PI / 2; lensM.position.y = 22.5; head.add(lensM);
+    // night beam into the sky
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(130, 26, 1400, 24, 1, true),
+        noOutline(new THREE.MeshBasicMaterial({ color: 0xFFE9A0, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
+    beam.position.y = 720; head.add(beam);
+    beam.visible = false;
+    nightOnly.push(beam);
+    g.userData.width = W;
+    return addOutlines(g);
+}
+export function buildRedStriped() {
+    const W = 300, H = 460, g = new THREE.Group();
+    B(g, 0xC9645A, W, H, 220, 0, H / 2, -110);
+    roofCornice(g, W, 220, H, 0x8D4645);
+    for (let r = 0; r < 6; r++) glass(g, W - 50, 26, 0, 60 + r * 64, 2, 0x5E8C7C, r % 3 === 1 ? 0.45 : 0);
+    waterTower(g, 0, H + 14, -110, 1.3);
+    g.userData.width = W;
+    return addOutlines(g);
+}
+
+// ---- far row: the Unca G billboard tower
+export function buildUncaGTower() {
+    const W = 320, H = 760, g = new THREE.Group();
+    const Y = 0xF0D088;
+    B(g, Y, W, H, 260, 0, H / 2, -130);
+    for (let i = 0; i < 6; i++) B(g, 0xE0BC70, 14, H - 120, 8, -120 + i * 34, (H - 120) / 2 + 40, 2);
+    B(g, Y, W - 50, 60, 220, 0, H + 30, -130);
+    B(g, 0xE0BC70, W - 20, 12, 240, 0, H + 6, -130);
+    const bb = G(g, 0, H + 60, -60);
+    for (const x of [-120, -40, 40, 120]) Rod(bb, 0x6B4B44, 4, [x, 0, 0], [x, 60, 0]);
+    for (let i = 0; i < 3; i++) { Rod(bb, 0x6B4B44, 2.5, [-120 + i * 80, 0, 0], [-40 + i * 80, 60, 0]); Rod(bb, 0x6B4B44, 2.5, [-40 + i * 80, 0, 0], [-120 + i * 80, 60, 0]); }
+    const tex = canvasTex(800, 400, (c, w, h) => {
+        frame(c, w, h, '#E99467', OUT, 16);
+        if (faceImg && faceImg.complete && faceImg.naturalWidth) c.drawImage(faceImg, 40, 40, 340, 340);
+        text(c, 'UNCA', 590, 110, 300, 130, 'bold {s}px "Patrick Hand"', OUT);
+        c.fillStyle = '#F4D86A'; c.beginPath(); c.ellipse(590, 270, 110, 100, -0.2, 0, 7); c.fill();
+        text(c, 'G', 590, 278, 150, 190, 'bold {s}px "Patrick Hand"', OUT);
+    });
+    panel(bb, 340, 170, 12, BROWN, tex, 0, 145, 0, 0.5);
+    for (const x of [-120, -40, 40, 120]) { B(bb, 0x6B4B44, 4, 14, 14, x, 236, 10); }
+    g.userData.width = W;
+    return addOutlines(g);
+}
+
+export const BACKDROP_FRONT = [
+    { id: 'charlotte', build: buildCharlotte }, { id: 'sugarsash', build: buildSugarSash },
+    { id: 'corg', build: buildCorgBlock }, { id: 'lunabirb', build: buildLunaBirb },
+];
+export const BACKDROP_MID = [
+    { id: 'gotmilk', build: buildGotMilk }, { id: 'jack', build: buildJack },
+    { id: 'dogsignal', build: buildDogSignal }, { id: 'redstriped', build: buildRedStriped },
+];
+export const BACKDROP_FAR = [{ id: 'uncag', build: buildUncaGTower }];
