@@ -14,7 +14,10 @@ import { music } from './music.js';
 // night missions get the creepy theme, Bella's dusk level gets her groove
 const trackFor = (theme) => theme === 'night' ? 'night' : theme === 'dusk' ? 'dusk' : 'day';
 
-const params = new URLSearchParams(location.search);
+// Testing shortcuts in the URL (?play=, ?viewer=, ?dev=, ...) only work when running
+// locally, so players on the live site can't skip levels or open dev mode.
+const LOCAL_TESTING = ['localhost', '127.0.0.1', ''].includes(location.hostname);
+const params = LOCAL_TESTING ? new URLSearchParams(location.search) : new URLSearchParams();
 
 // ------------------------------------------------------------------ levels
 const TOTAL_LEVELS = 5;
@@ -1400,7 +1403,7 @@ function updateViewer(dtSec) {
 
 // ------------------------------------------------------------------ UI wiring
 function updateDevButtonVisibility() {
-    $('dev-start-btn').style.display = (account.isDev || params.has('dev')) ? 'block' : 'none';
+    $('dev-start-btn').style.display = (account.isDev || params.has('dev')) ? 'block' : 'none'; // dev account only
 }
 function updateLevelSelectUI() {
     const grid = $('level-grid');
@@ -1408,7 +1411,8 @@ function updateLevelSelectUI() {
     for (let i = 1; i <= TOTAL_LEVELS; i++) {
         const btn = document.createElement('button');
         btn.className = 'ui-box menu-btn';
-        if (i <= account.maxLevelBeaten + 1) { btn.innerText = `LEVEL ${i}`; btn.onclick = () => startGame('NORMAL', null, [], i); }
+        // the dev account always has every level unlocked
+        if (account.isDev || i <= account.maxLevelBeaten + 1) { btn.innerText = `LEVEL ${i}`; btn.onclick = () => startGame('NORMAL', null, [], i); }
         else { btn.innerText = 'LOCKED'; btn.style.opacity = '0.5'; btn.style.pointerEvents = 'none'; }
         grid.appendChild(btn);
     }
@@ -1431,7 +1435,7 @@ addBtnListener('start-btn', () => startGame('NORMAL', null, [], 1));
 addBtnListener('level-select-btn', () => { startMenu.style.display = 'none'; levelMenu.style.display = 'flex'; updateLevelSelectUI(); });
 addBtnListener('level-back-btn', () => { levelMenu.style.display = 'none'; startMenu.style.display = 'flex'; });
 addBtnListener('login-btn', toggleLogin);
-addBtnListener('dev-start-btn', () => { startMenu.style.display = 'none'; devMenu.style.display = 'flex'; previousMenuState = 'MENU'; });
+addBtnListener('dev-start-btn', () => { if (!account.isDev && !params.has('dev')) return; startMenu.style.display = 'none'; devMenu.style.display = 'flex'; previousMenuState = 'MENU'; });
 addBtnListener('dev-back-btn', () => { devMenu.style.display = 'none'; if (previousMenuState === 'PAUSE') pauseMenu.style.display = 'flex'; else startMenu.style.display = 'flex'; });
 addBtnListener('test-cutscene-btn', () => {
     devMenu.style.display = 'none';
@@ -2041,7 +2045,7 @@ async function boot() {
         for (let i = 0; i < n; i++) { ft += 16.67; frame(ft, false); }
         if (params.has('setscore')) score = parseInt(params.get('setscore'), 10);
     }
-    window.__corg = { startGame, openViewer, get state() { return gameState; }, keys, get corg() { return corg; }, setScore: (s) => { score = s; } };
+    if (LOCAL_TESTING) window.__corg = { startGame, openViewer, get state() { return gameState; }, keys, get corg() { return corg; }, setScore: (s) => { score = s; } };
     if (!params.has('sim')) lastTime = performance.now();
     requestAnimationFrame(loop);
 }
